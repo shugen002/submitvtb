@@ -3,6 +3,8 @@
 VTuber 数据库（[dd-center/vdb](https://github.com/dd-center/vdb)）的提交与审核前端，
 用 Cloudflare Workers + Pages 重写，**审核不再经过 GitHub Issue / PR**。
 
+线上实例：<https://submitvtb.r18g.fun>
+
 数据仍然以 git 仓库为唯一数据源：审核通过后由 Worker 以服务端身份提交到 `dd-center/vdb`，
 仓库现有的 Actions 会照常跑 `npm test` + `generator.mjs` 并发布 `vdb.vtbs.moe/json/*.json`。
 GitHub 只剩下三件事：存数据、部署、给审核员做身份认证。
@@ -120,6 +122,7 @@ pnpm build       # 前端生产构建
 | `TURNSTILE_SITE_KEY` | `wrangler.toml` | 公开的 Turnstile site key |
 | `RATE_LIMIT_PER_HOUR` | `wrangler.toml` | 每个 IP 每小时提交上限 |
 | `DEV_LOGIN` | `wrangler.toml` | 本地开发登录开关，生产必须为 `0` |
+| `MOCK_GITHUB` | `wrangler.toml` | 本地 mock 开关，生产必须为 `0` |
 | `GITHUB_TOKEN` | secret | 对 vdb 仓库有 Contents 读写权限的 PAT |
 | `GITHUB_OAUTH_CLIENT_ID` / `_SECRET` | secret | 审核员登录用的 OAuth App |
 | `TURNSTILE_SECRET` | secret | Turnstile 服务端密钥 |

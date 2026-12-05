@@ -4,14 +4,12 @@ import { DATASET_KEY, loadDataset, OVERLAY_KEY, type Dataset } from './dataset'
 const API = 'https://api.github.com'
 
 /**
- * Without a token the Worker cannot talk to GitHub. Rather than failing every
- * read and every approval, fall back to an in-memory mock backed by the cached
- * dataset: reads come from the snapshot, commits patch the KV snapshot. This
- * keeps `wrangler dev` usable with zero credentials; production always has a
- * token, so the mock never runs there.
+ * Without a token the Worker cannot talk to GitHub. The mock is opt-in
+ * (`MOCK_GITHUB=1`, set in .dev.vars only) so a production deployment that is
+ * missing its token fails loudly instead of pretending to commit.
  */
 export function isMockMode(env: Env): boolean {
-  return !env.GITHUB_TOKEN
+  return env.MOCK_GITHUB === '1'
 }
 
 function weakSha(input: string): string {

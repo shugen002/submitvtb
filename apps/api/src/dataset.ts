@@ -67,7 +67,7 @@ export async function loadDataset(env: Env, options: { force?: boolean } = {}): 
 }
 
 async function applyOverlay(env: Env, files: VdbFiles): Promise<VdbFiles> {
-  if (env.GITHUB_TOKEN) return files
+  if (env.MOCK_GITHUB !== '1') return files
 
   const overlay = await env.CACHE.get<Record<string, VtbFile | null>>(OVERLAY_KEY, 'json')
   if (!overlay) return files

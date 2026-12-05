@@ -17,3 +17,6 @@ ADMIN_BOOTSTRAP_TOKEN=
 
 # "1" enables GET /api/auth/dev-login?login=<reviewer> for local development.
 DEV_LOGIN=0
+
+# "1" keeps git reads/commits local (no GitHub calls). Dev only.
+MOCK_GITHUB=0

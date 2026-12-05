@@ -37,6 +37,7 @@ function makeEnv(overrides: Partial<Env> = {}): Env {
     GITHUB_OAUTH_CLIENT_ID: '',
     GITHUB_OAUTH_CLIENT_SECRET: '',
     TURNSTILE_SECRET: '',
+    MOCK_GITHUB: '0',
     ...overrides,
   }
 }
@@ -59,7 +60,7 @@ describe('codes', () => {
 
 describe('loadDataset', () => {
   it('replays the mock overlay on top of a refreshed snapshot', async () => {
-    const env = makeEnv()
+    const env = makeEnv({ MOCK_GITHUB: '1' })
     await env.CACHE.put(
       'mock:overlay:v1',
       JSON.stringify({ 覆盖: { name: { cn: '覆盖' } }, 删除: null }),
@@ -87,8 +88,8 @@ describe('loadDataset', () => {
 })
 
 describe('commitFiles', () => {
-  it('patches the cached dataset when no token is configured', async () => {
-    const env = makeEnv()
+  it('patches the cached dataset in mock mode', async () => {
+    const env = makeEnv({ MOCK_GITHUB: '1' })
     await env.CACHE.put('dataset:files:v1', JSON.stringify({ files: {}, fetchedAt: 0 }))
 
     const result = await commitFiles(env, [{ path: 'vtbs/新条目.json', content: '{"name":{"cn":"新条目"}}' }], 'test')

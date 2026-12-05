@@ -21,6 +21,8 @@ export interface Env {
   ADMIN_BOOTSTRAP_TOKEN?: string
   /** "1" enables GET /api/auth/dev-login for local development only. */
   DEV_LOGIN?: string
+  /** "1" makes git reads/commits run against the local KV snapshot (dev only). */
+  MOCK_GITHUB?: string
 }
 
 export interface Reviewer {

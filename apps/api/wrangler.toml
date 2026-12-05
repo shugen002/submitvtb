@@ -2,6 +2,10 @@ name = "submit-vdb-api"
 main = "src/index.ts"
 compatibility_date = "2024-12-01"
 
+routes = [
+  { pattern = "submitvtb.r18g.fun/api/*", zone_name = "r18g.fun" }
+]
+
 [dev]
 port = 8787
 
@@ -13,19 +17,20 @@ GITHUB_BRANCH = "master"
 VDB_JSON_URL = "https://vdb.vtbs.moe/json"
 SITE_NAME = "submit.vtbs.moe"
 # Where the Pages app is served; used for CORS + OAuth redirects back to the UI.
-PUBLIC_ORIGIN = "http://localhost:5173"
-# Cloudflare Turnstile test site key. Replace in production.
-TURNSTILE_SITE_KEY = "1x00000000000000000000AA"
+PUBLIC_ORIGIN = "https://submitvtb.r18g.fun"
+# Cloudflare Turnstile site key for submitvtb.r18g.fun.
+TURNSTILE_SITE_KEY = "0x4AAAAAAGhdpxE3WNcMPjF1"
 RATE_LIMIT_PER_HOUR = "30"
 # Never enable this in production.
 DEV_LOGIN = "0"
+MOCK_GITHUB = "0"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "submit-vdb"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "b623bad4-eacf-48f2-b00d-af930a932eca"
 migrations_dir = "migrations"
 
 [[kv_namespaces]]
 binding = "CACHE"
-id = "00000000000000000000000000000000"
+id = "e3c8c619dd6e453c910c8f1471fac96e"
