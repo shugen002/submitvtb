@@ -1,0 +1,220 @@
+# API 参考
+
+Base URL：同域 `/api`（可用 `VITE_API_BASE` 改）。除特别说明外均为 JSON。
+
+错误统一为：
+
+```json
+{ "error": { "code": "validation_failed", "message": "…", "details": { } } }
+```
+
+## 公共
+
+### `GET /api/health`
+
+```json
+{ "ok": true, "now": 1796496662564 }
+```
+
+### `GET /api/meta`
+
+平台配置与站点信息，前端启动时拉一次。
+
+```json
+{
+  "siteName": "submit.vtbs.moe",
+  "turnstileSiteKey": "0x4AAA…",
+  "platforms": ["youtube", "bilibili", "…"],
+  "linkSyntax": { "bilibili": "https://space.bilibili.com/{id}" },
+  "repo": "dd-center/vdb",
+  "branch": "master",
+  "stats": { "entries": 10383, "snapshotAt": 1796496600000 }
+}
+```
+
+### `GET /api/vtbs?q=&page=1&pageSize=30`
+
+在 KV 快照上做搜索（文件名、名字、平台账号都参与匹配，空格分隔多个关键词）。
+
+```json
+{
+  "total": 2,
+  "page": 1,
+  "pageSize": 30,
+  "items": [
+    {
+      "file": "测试条目",
+      "name": "测试条目",
+      "names": { "cn": "测试条目" },
+      "type": "vtuber",
+      "bot": false,
+      "group": null,
+      "accounts": 1
+    }
+  ],
+  "snapshotAt": 1796496600000
+}
+```
+
+### `GET /api/vtbs/:file`
+
+从 git 读单个文件（用于编辑，带 `sha` 做乐观锁）。
+
+```json
+{ "file": "测试条目", "sha": "9c1f…", "content": { "name": { "cn": "测试条目" } } }
+```
+
+### `GET /api/groups`
+
+```json
+{ "items": ["英灵殿ValhallaClub", "…"] }
+```
+
+### `POST /api/submissions`
+
+匿名提交。需要 Turnstile token（未配置 secret 时跳过）。
+
+```json
+{
+  "note": "补充了 bilibili 直播间账号",
+  "contact": "optional",
+  "turnstileToken": "0.xxx",
+  "changes": [
+    {
+      "file": "测试条目",
+      "action": "put",
+      "baseBlobSha": "9c1f…",
+      "content": { "name": { "cn": "测试条目" }, "accounts": { "bilibili": "123" } }
+    },
+    { "file": "旧条目", "action": "delete" }
+  ]
+}
+```
+
+- 一次 1–25 个文件，单个文件 ≤ 64 KB。
+- `baseBlobSha` 可选；带上才能在审核阶段检测「提交后被人改过」。
+- 校验不通过返回 `422 validation_failed`，`details.issues` 是完整问题列表。
+
+成功 `201`：
+
+```json
+{
+  "id": "1912430c4d1dca9ff3f7",
+  "code": "SSVZ-LGFK",
+  "createdAt": 1796496675433,
+  "warnings": []
+}
+```
+
+查询码只存 SHA-256，**只返回这一次**。
+
+### `GET /api/submissions/status?code=SSVZ-LGFK`
+
+```json
+{
+  "status": "approved",
+  "note": "…",
+  "createdAt": 1796496675433,
+  "decidedAt": 1796496735029,
+  "decisionNote": "looks good",
+  "commitSha": "…",
+  "changes": [{ "file": "测试条目", "action": "put", "result": "applied" }]
+}
+```
+
+## 认证
+
+### `GET /api/auth/github?redirect=/review`
+
+302 到 GitHub 授权页。回调地址为 `/api/auth/github/callback`。
+
+### `GET /api/auth/github/callback?code=&state=`
+
+校验 `state` → 换 access token → 取用户 → 查 `reviewers` 表。
+不在名单内跳回 `/login?error=not_allowed`；在名单内建立会话（HttpOnly Cookie，7 天）。
+
+### `GET /api/auth/me`
+
+```json
+{ "reviewer": { "github_id": 1, "login": "you", "role": "admin" }, "bootstrapAvailable": false }
+```
+
+### `POST /api/auth/logout`
+
+### `POST /api/auth/bootstrap`
+
+仅在 `reviewers` 表为空且 `ADMIN_BOOTSTRAP_TOKEN` 匹配时可用。
+
+```json
+{ "token": "…", "login": "octocat" }
+```
+
+### `GET /api/auth/dev-login?login=<reviewer>&redirect=/review`
+
+仅 `DEV_LOGIN=1` 时存在，用于本地开发，生产必须关闭。
+
+## 审核（需登录）
+
+### `GET /api/review/submissions?status=pending&page=1&pageSize=20`
+
+`status` 取 `pending | approved | rejected | all`。
+
+### `GET /api/review/submissions/:id`
+
+```json
+{
+  "submission": { "id": "…", "codeHint": "SSVZ", "status": "pending", "changeCount": 1 },
+  "changes": [
+    {
+      "file": "测试条目",
+      "action": "put",
+      "content": { "name": { "cn": "测试条目" } },
+      "result": "pending",
+      "baseBlobSha": "9c1f…",
+      "currentSha": "9c1f…",
+      "conflict": false,
+      "diff": [{ "path": "name.cn", "kind": "changed", "before": "旧", "after": "新" }]
+    }
+  ],
+  "issues": [],
+  "canApprove": true
+}
+```
+
+`conflict: true` 表示提交之后该文件的 blob sha 变了，批准时需要显式选择处理方式。
+
+### `POST /api/review/submissions/:id/approve`
+
+```json
+{
+  "note": "可选备注",
+  "resolution": { "测试条目": "overwrite" }
+}
+```
+
+`resolution` 只对冲突文件生效：`overwrite` 用本次内容覆盖，`skip` 保留仓库当前版本。
+有未解决的冲突时返回 `409 conflict`，`details.conflicts` 列出文件与当前 sha；
+合并后数据校验不通过返回 `409 validation_failed`。
+
+成功：
+
+```json
+{ "ok": true, "commitSha": "…", "applied": ["测试条目.json"], "skipped": [] }
+```
+
+### `POST /api/review/submissions/:id/reject`
+
+```json
+{ "note": "信息不足，请补充账号" }
+```
+
+理由至少 3 个字符。
+
+## 管理（需 admin）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/api/admin/reviewers` | 审核员列表 |
+| `POST` | `/api/admin/reviewers` | `{ "login": "octocat", "role": "reviewer" }`，按 GitHub 用户名添加/改角色 |
+| `DELETE` | `/api/admin/reviewers/:githubId` | 移除；最后一名 admin 不能删 |
+| `GET` | `/api/admin/audit?limit=50` | 审计日志 |

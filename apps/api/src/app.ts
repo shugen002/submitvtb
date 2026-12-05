@@ -1,0 +1,82 @@
+import { Hono } from 'hono'
+import { cors } from 'hono/cors'
+import type { AppEnv } from './env'
+import { currentReviewer } from './auth'
+import { ApiError } from './util'
+import { GitHubError } from './github'
+import publicRoutes from './routes/public'
+import authRoutes from './routes/auth'
+import reviewRoutes from './routes/review'
+import adminRoutes from './routes/admin'
+
+function allowedOrigins(env: AppEnv['Bindings']): string[] {
+  return [
+    env.PUBLIC_ORIGIN,
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    'http://localhost:8788',
+  ]
+    .filter(Boolean)
+    .map((origin) => origin.replace(/\/$/, ''))
+}
+
+export function createApp() {
+  const app = new Hono<AppEnv>()
+
+  app.use('/api/*', async (c, next) => {
+    c.set('reviewer', await currentReviewer(c.env, c.req.raw))
+    await next()
+  })
+
+  app.use('/api/*', (c, next) =>
+    cors({
+      origin: (origin) => (allowedOrigins(c.env).includes(origin) ? origin : undefined),
+      credentials: true,
+      allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+      allowHeaders: ['content-type'],
+      maxAge: 600,
+    })(c, next),
+  )
+
+  // Cookie-authenticated writes must come from our own origin. Browsers send
+  // Origin on every cross-site POST; curl does not, and has no cookie.
+  app.use('/api/*', async (c, next) => {
+    if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && c.req.method !== 'OPTIONS') {
+      const origin = c.req.header('origin')
+      if (origin && !allowedOrigins(c.env).includes(origin)) {
+        throw new ApiError(403, 'bad_origin', '来源不被允许 / origin not allowed')
+      }
+    }
+    await next()
+  })
+
+  app.get('/api/health', (c) => c.json({ ok: true, now: Date.now() }))
+  app.route('/api', publicRoutes)
+  app.route('/api/auth', authRoutes)
+  app.route('/api/review', reviewRoutes)
+  app.route('/api/admin', adminRoutes)
+
+  app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Not Found' } }, 404))
+
+  app.onError((error, c) => {
+    if (error instanceof ApiError) {
+      return c.json(
+        { error: { code: error.code, message: error.message, details: error.details ?? null } },
+        error.status as never,
+      )
+    }
+    if (error instanceof GitHubError) {
+      console.error('github error', error.status, error.endpoint, error.body)
+      return c.json(
+        { error: { code: 'github_error', message: `GitHub API 调用失败 (${error.status})` } },
+        502,
+      )
+    }
+    console.error('unhandled error', error)
+    return c.json({ error: { code: 'internal', message: '服务器内部错误 / internal error' } }, 500)
+  })
+
+  return app
+}
+
+export default createApp()

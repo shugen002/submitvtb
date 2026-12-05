@@ -1,0 +1,267 @@
+import type { Env } from './env'
+import { DATASET_KEY, loadDataset, OVERLAY_KEY, type Dataset } from './dataset'
+
+const API = 'https://api.github.com'
+
+/**
+ * Without a token the Worker cannot talk to GitHub. Rather than failing every
+ * read and every approval, fall back to an in-memory mock backed by the cached
+ * dataset: reads come from the snapshot, commits patch the KV snapshot. This
+ * keeps `wrangler dev` usable with zero credentials; production always has a
+ * token, so the mock never runs there.
+ */
+export function isMockMode(env: Env): boolean {
+  return !env.GITHUB_TOKEN
+}
+
+function weakSha(input: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return `mock${hash.toString(16).padStart(8, '0')}`
+}
+
+export class GitHubError extends Error {
+  constructor(
+    readonly status: number,
+    readonly endpoint: string,
+    readonly body: string,
+  ) {
+    super(`GitHub ${status} on ${endpoint}: ${body.slice(0, 300)}`)
+  }
+}
+
+export interface RepoHead {
+  commit: string
+  tree: string
+}
+
+export interface RepoFile {
+  sha: string
+  text: string
+}
+
+export interface TreeEntry {
+  path: string
+  mode: '100644'
+  type: 'blob'
+  sha: string | null
+}
+
+function decodeBase64Utf8(value: string): string {
+  const binary = atob(value.replace(/\s/g, ''))
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0))
+  return new TextDecoder().decode(bytes)
+}
+
+export class GitHubClient {
+  constructor(private readonly env: Env) {}
+
+  private get repoPath(): string {
+    return `/repos/${this.env.GITHUB_OWNER}/${this.env.GITHUB_REPO}`
+  }
+
+  private async request<T>(endpoint: string, init: RequestInit = {}): Promise<T> {
+    const response = await fetch(`${API}${this.repoPath}${endpoint}`, {
+      ...init,
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${this.env.GITHUB_TOKEN}`,
+        'User-Agent': 'submit-vdb-worker',
+        'X-GitHub-Api-Version': '2022-11-28',
+        ...(init.headers ?? {}),
+      },
+    })
+    const text = await response.text()
+    if (!response.ok) throw new GitHubError(response.status, endpoint, text)
+    return (text ? JSON.parse(text) : undefined) as T
+  }
+
+  async head(): Promise<RepoHead> {
+    if (isMockMode(this.env)) return { commit: 'mock-commit', tree: 'mock-tree' }
+
+    const ref = await this.request<{ object: { sha: string } }>(`/git/ref/heads/${this.env.GITHUB_BRANCH}`)
+    const commit = await this.request<{ tree: { sha: string } }>(`/git/commits/${ref.object.sha}`)
+    return { commit: ref.object.sha, tree: commit.tree.sha }
+  }
+
+  /** Returns null when the path does not exist on the branch. */
+  async file(path: string): Promise<RepoFile | null> {
+    if (isMockMode(this.env)) {
+      const file = path.replace(/^vtbs\//, '').replace(/\.json$/, '')
+      const { files } = await loadDataset(this.env)
+      const content = files[file]
+      if (!content) return null
+      const text = `${JSON.stringify(content, null, 2)}\n`
+      return { sha: weakSha(text), text }
+    }
+
+    try {
+      const data = await this.request<{ sha: string; content: string; encoding: string }>(
+        `/contents/${encodeURIComponent(path)}?ref=${encodeURIComponent(this.env.GITHUB_BRANCH)}`,
+      )
+      return { sha: data.sha, text: decodeBase64Utf8(data.content) }
+    } catch (error) {
+      if (error instanceof GitHubError && error.status === 404) return null
+      throw error
+    }
+  }
+
+  async createBlob(content: string): Promise<string> {
+    const data = await this.request<{ sha: string }>('/git/blobs', {
+      method: 'POST',
+      body: JSON.stringify({ content, encoding: 'utf-8' }),
+    })
+    return data.sha
+  }
+
+  async createTree(baseTree: string, entries: TreeEntry[]): Promise<string> {
+    const data = await this.request<{ sha: string }>('/git/trees', {
+      method: 'POST',
+      body: JSON.stringify({ base_tree: baseTree, tree: entries }),
+    })
+    return data.sha
+  }
+
+  async createCommit(message: string, tree: string, parents: string[]): Promise<string> {
+    const data = await this.request<{ sha: string }>('/git/commits', {
+      method: 'POST',
+      body: JSON.stringify({ message, tree, parents }),
+    })
+    return data.sha
+  }
+
+  async updateRef(commit: string): Promise<void> {
+    await this.request(`/git/refs/heads/${this.env.GITHUB_BRANCH}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ sha: commit, force: false }),
+    })
+  }
+}
+
+export interface PendingFile {
+  path: string
+  /** null deletes the file */
+  content: string | null
+}
+
+/**
+ * Write a set of files as one atomic commit.
+ *
+ * GitHub's ref update is compare-and-swap: if master moved while we were
+ * building the tree, the PATCH fails and we retry against the new head.
+ * Each retry re-uploads blobs, which is cheap for a handful of files.
+ */
+export async function commitFiles(
+  env: Env,
+  files: PendingFile[],
+  message: string,
+): Promise<{ commit: string; attempts: number } | { skipped: true }> {
+  if (!files.length) return { skipped: true }
+  if (isMockMode(env)) return mockCommit(env, files)
+
+  const client = new GitHubClient(env)
+  const maxAttempts = 5
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const head = await client.head()
+
+    const blobs = await Promise.all(
+      files
+        .filter((file) => file.content !== null)
+        .map(async (file) => ({ path: file.path, sha: await client.createBlob(file.content as string) } as TreeEntry)),
+    )
+
+    const entries: TreeEntry[] = [
+      ...blobs,
+      ...files
+        .filter((file) => file.content === null)
+        .map((file) => ({ path: file.path, mode: '100644' as const, type: 'blob' as const, sha: null })),
+    ]
+
+    const tree = await client.createTree(head.tree, entries)
+    const commit = await client.createCommit(message, tree, [head.commit])
+
+    try {
+      await client.updateRef(commit)
+      return { commit, attempts: attempt }
+    } catch (error) {
+      const conflict = error instanceof GitHubError && (error.status === 409 || error.status === 422)
+      if (!conflict || attempt === maxAttempts) throw error
+      // master moved; rebuild on the new head
+    }
+  }
+
+  throw new GitHubError(409, 'update-ref', 'branch kept moving, giving up')
+}
+
+async function mockCommit(env: Env, files: PendingFile[]): Promise<{ commit: string; attempts: number }> {
+  const dataset = await loadDataset(env)
+  const next = { ...dataset.files }
+  const overlay = (await env.CACHE.get<Record<string, unknown | null>>(OVERLAY_KEY, 'json')) ?? {}
+
+  for (const file of files) {
+    const name = file.path.replace(/^vtbs\//, '').replace(/\.json$/, '')
+    if (file.content === null) {
+      delete next[name]
+      overlay[name] = null
+    } else {
+      const parsed = JSON.parse(file.content) as (typeof next)[string]
+      next[name] = parsed
+      overlay[name] = parsed
+    }
+  }
+
+  await env.CACHE.put(OVERLAY_KEY, JSON.stringify(overlay))
+
+  const updated: Dataset = { files: next, fetchedAt: Date.now() }
+  await env.CACHE.put(DATASET_KEY, JSON.stringify(updated), { expirationTtl: 120 })
+
+  return { commit: `mock${Date.now().toString(16)}`, attempts: 1 }
+}
+
+export interface GitHubUser {
+  id: number
+  login: string
+  avatar_url?: string
+}
+
+export async function fetchGitHubUser(login: string): Promise<GitHubUser> {
+  const response = await fetch(`${API}/users/${encodeURIComponent(login)}`, {
+    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'submit-vdb-worker' },
+  })
+  if (!response.ok) throw new GitHubError(response.status, `/users/${login}`, await response.text())
+  return (await response.json()) as GitHubUser
+}
+
+export async function exchangeOAuthCode(env: Env, code: string, redirectUri: string): Promise<string> {
+  const response = await fetch('https://github.com/login/oauth/access_token', {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      client_id: env.GITHUB_OAUTH_CLIENT_ID,
+      client_secret: env.GITHUB_OAUTH_CLIENT_SECRET,
+      code,
+      redirect_uri: redirectUri,
+    }),
+  })
+  const data = (await response.json()) as { access_token?: string; error?: string; error_description?: string }
+  if (!data.access_token) {
+    throw new GitHubError(400, 'oauth/access_token', data.error_description ?? data.error ?? 'no access_token')
+  }
+  return data.access_token
+}
+
+export async function fetchOAuthUser(token: string): Promise<GitHubUser> {
+  const response = await fetch(`${API}/user`, {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'User-Agent': 'submit-vdb-worker',
+    },
+  })
+  if (!response.ok) throw new GitHubError(response.status, '/user', await response.text())
+  return (await response.json()) as GitHubUser
+}
