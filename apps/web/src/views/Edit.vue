@@ -21,8 +21,10 @@ import {
 import { normalizeFilename } from '@submit-vdb/vdb'
 import { ApiError, api } from '../api'
 import { metaState } from '../composables/meta'
+import { saveCase } from '../composables/cases'
+import { caseStatusLabels } from '../format'
 import { platformLabel, TYPE_LABELS } from '../labels'
-import type { SubmissionResult, ValidationIssue, VtbDetail, VtbFile } from '../types'
+import type { AccountConflict, SubmissionResult, ValidationIssue, VtbDetail, VtbFile } from '../types'
 import Turnstile from '../components/Turnstile.vue'
 
 const props = defineProps<{ file?: string }>()
@@ -53,6 +55,13 @@ const submitting = ref(false)
 const error = ref<string | null>(null)
 const issues = ref<ValidationIssue[]>([])
 const submitted = ref<SubmissionResult | null>(null)
+const conflicts = ref<AccountConflict[]>([])
+const extraNote = ref('')
+const retryChanges = ref<unknown[] | null>(null)
+
+const missingAccount = computed(
+  () => type.value === 'vtuber' && !accounts.value.some((account) => account.id.trim()),
+)
 
 const isNew = computed(() => !props.file)
 const title = computed(() => {
@@ -217,32 +226,51 @@ function localCheck(content: VtbFile): string | null {
   return null
 }
 
+function firstTitle(): string {
+  for (const [, value] of names.value) {
+    if (value.trim()) return value.trim()
+  }
+  return '未命名'
+}
+
 async function send(changes: unknown[]) {
   error.value = null
   issues.value = []
   submitting.value = true
   try {
-    submitted.value = await api<SubmissionResult>('/submissions', {
+    const result = await api<SubmissionResult>('/submissions', {
       method: 'POST',
       body: JSON.stringify({
         note: note.value,
         contact: contact.value,
+        extraNote: extraNote.value || undefined,
         turnstileToken: turnstileToken.value,
         changes,
       }),
     })
-    message.success(`已提交，编号 ${submitted.value.caseNo}`)
+    submitted.value = result
+    conflicts.value = []
+    retryChanges.value = null
+    saveCase({ caseNo: result.caseNo, title: firstTitle(), createdAt: result.createdAt })
+    message.success(`已提交，编号 ${result.caseNo}`)
   } catch (caught) {
     if (caught instanceof ApiError) {
       error.value = caught.message
-      const details = caught.details as { issues?: ValidationIssue[] } | null
+      const details = caught.details as { issues?: ValidationIssue[]; conflicts?: AccountConflict[] } | null
       issues.value = details?.issues ?? []
+      conflicts.value = caught.code === 'account_conflict' ? (details?.conflicts ?? []) : []
+      retryChanges.value = conflicts.value.length ? changes : null
     } else {
       error.value = String(caught)
     }
   } finally {
     submitting.value = false
   }
+}
+
+async function retry() {
+  if (!retryChanges.value) return
+  await send(retryChanges.value)
 }
 
 async function submit() {
@@ -288,7 +316,9 @@ watch(() => props.file, load)
     <h1>{{ title }}</h1>
     <n-space>
       <n-button quaternary @click="router.push('/')">返回</n-button>
-      <n-button v-if="!submitted" type="primary" :loading="submitting" @click="submit">提交审核</n-button>
+      <n-button v-if="!submitted" type="primary" :loading="submitting" :disabled="missingAccount" @click="submit">
+        提交审核
+      </n-button>
     </n-space>
   </div>
 
@@ -308,6 +338,34 @@ watch(() => props.file, load)
     <n-alert v-if="issues.length" type="error" :bordered="false" class="card" title="还需要修正这些">
       <div v-for="(issue, index) in issues" :key="index" class="issue">· {{ issue.message }}</div>
     </n-alert>
+
+    <n-alert v-if="missingAccount" type="warning" :bordered="false" class="card">
+      虚拟主播至少要有一个账号，填好账号后才能提交。
+    </n-alert>
+
+    <n-card v-if="conflicts.length" :bordered="false" class="card" title="这些账号已经有提交记录">
+      <p class="muted small">继续提交会被标记为重复，请在下面说明为什么仍然需要提交（至少 5 个字）。</p>
+      <div v-for="conflict in conflicts" :key="`${conflict.caseNo}-${conflict.platform}-${conflict.id}`" class="conflict-row">
+        <n-space align="center">
+          <n-tag size="small" :bordered="false" :type="conflict.status === 'rejected' ? 'error' : conflict.status === 'observed' ? 'info' : 'warning'">
+            {{ caseStatusLabels[conflict.status] }}
+          </n-tag>
+          <span>{{ platformLabel(conflict.platform) }} · {{ conflict.id }}</span>
+          <span class="mono muted small">{{ conflict.caseNo }}</span>
+        </n-space>
+        <div v-if="conflict.reasons.length" class="muted small reason">理由：{{ conflict.reasons.join('；') }}</div>
+        <div v-else-if="conflict.note" class="muted small reason">说明：{{ conflict.note }}</div>
+      </div>
+      <n-input
+        v-model:value="extraNote"
+        type="textarea"
+        placeholder="补充说明，例如：上次提交的账号填错了，这是更正后的"
+        style="margin: 12px 0"
+      />
+      <n-button type="primary" :disabled="extraNote.trim().length < 5" :loading="submitting" @click="retry">
+        补充说明并提交
+      </n-button>
+    </n-card>
 
     <n-spin :show="loading">
       <n-card :bordered="false" class="card">
@@ -419,7 +477,9 @@ watch(() => props.file, load)
       </n-collapse>
 
       <n-space style="margin-top: 8px">
-        <n-button type="primary" size="large" :loading="submitting" @click="submit">提交审核</n-button>
+        <n-button type="primary" size="large" :loading="submitting" :disabled="missingAccount" @click="submit">
+          提交审核
+        </n-button>
         <n-button v-if="!isNew" size="large" quaternary type="error" @click="removeEntry">移除这条资料</n-button>
       </n-space>
     </n-spin>
@@ -473,6 +533,20 @@ watch(() => props.file, load)
 
 .issue {
   font-size: 13px;
+}
+
+.conflict-row {
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.14);
+}
+
+.conflict-row:last-of-type {
+  border-bottom: 0;
+}
+
+.conflict-row .reason {
+  margin-top: 4px;
+  padding-left: 4px;
 }
 
 .warn-text {

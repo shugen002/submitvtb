@@ -12,6 +12,7 @@ import {
 } from '@submit-vdb/vdb'
 import type { AppEnv } from '../env'
 import { getLinkSyntax, loadDataset } from '../dataset'
+import { extractAccounts, findAccountConflicts } from '../conflicts'
 import { GitHubClient } from '../github'
 import { verifyTurnstile } from '../turnstile'
 import {
@@ -39,6 +40,7 @@ interface RawChange {
 interface SubmissionInput {
   note?: unknown
   contact?: unknown
+  extraNote?: unknown
   turnstileToken?: unknown
   changes?: unknown
 }
@@ -256,11 +258,38 @@ routes.post('/submissions', async (c) => {
   const userAgent = (c.req.raw.headers.get('user-agent') ?? '').slice(0, 300)
   const now = Date.now()
 
+  // Accounts already sitting in another in-flight or non-applied submission.
+  // The author must acknowledge them with an extra note before we accept this.
+  const accounts = changes
+    .filter((change) => change.action === 'put' && change.content)
+    .flatMap((change) => extractAccounts(change.content as VtbFile))
+  const conflicts = await findAccountConflicts(c.env, accounts)
+  const extraNote = assertOptionalString(input.extraNote, 'extraNote', 1000)
+
+  if (conflicts.length && (!extraNote || extraNote.trim().length < 5)) {
+    throw new ApiError(
+      422,
+      'account_conflict',
+      '这些账号已有提交记录，请补充说明后再提交 / these accounts already have submissions, add an explanation',
+      { conflicts },
+    )
+  }
+
   const statements = [
     c.env.DB.prepare(
-      `INSERT INTO submissions (id, case_no, note, contact, status, created_at, ip_hash, user_agent)
-       VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)`,
-    ).bind(id, caseNo, note ?? null, contact ?? null, now, ipHash, userAgent),
+      `INSERT INTO submissions (id, case_no, note, contact, status, created_at, ip, ip_hash, user_agent, extra_note)
+       VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
+    ).bind(
+      id,
+      caseNo,
+      note ?? null,
+      contact ?? null,
+      now,
+      ip.slice(0, 64),
+      ipHash,
+      userAgent,
+      extraNote ?? null,
+    ),
     ...changes.map((change) =>
       c.env.DB.prepare(
         'INSERT INTO changes (submission_id, file, action, content, base_blob_sha) VALUES (?, ?, ?, ?, ?)',

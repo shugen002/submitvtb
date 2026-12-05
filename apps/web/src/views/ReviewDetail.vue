@@ -178,6 +178,12 @@ watch(() => props.id, load)
           <n-descriptions-item label="提交时间">{{ formatTime(detail.submission.createdAt) }}</n-descriptions-item>
           <n-descriptions-item label="说明" :span="3">{{ detail.submission.note || '—' }}</n-descriptions-item>
           <n-descriptions-item label="联系方式" :span="3">{{ detail.submission.contact || '—' }}</n-descriptions-item>
+          <n-descriptions-item label="来源 IP" :span="3">
+            <span class="mono">{{ detail.submission.ip || '—' }}</span>
+          </n-descriptions-item>
+          <n-descriptions-item v-if="detail.submission.extraNote" label="补充说明" :span="3">
+            {{ detail.submission.extraNote }}
+          </n-descriptions-item>
           <n-descriptions-item v-if="detail.submission.decidedBy" label="处理" :span="3">
             @{{ detail.submission.decidedBy }} · {{ formatTime(detail.submission.decidedAt) }}
           </n-descriptions-item>

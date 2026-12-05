@@ -13,6 +13,7 @@ import {
   type DataTableColumns,
 } from 'naive-ui'
 import { api } from '../api'
+import { forgetCase, listCases, saveCase, type SavedCase } from '../composables/cases'
 import type { CaseStatus, SubmissionStatus } from '../types'
 import { changeResultLabels, caseStatusLabels, caseStatusTypes, formatTime } from '../format'
 
@@ -23,6 +24,7 @@ const caseNo = ref(String(route.query.case ?? ''))
 const data = ref<SubmissionStatus | null>(null)
 const error = ref<string | null>(null)
 const loading = ref(false)
+const saved = ref<SavedCase[]>(listCases())
 
 const columns: DataTableColumns<SubmissionStatus['changes'][number]> = [
   { title: '资料', key: 'file', render: (row) => `${row.file}.json` },
@@ -56,11 +58,26 @@ async function check() {
   try {
     data.value = await api<SubmissionStatus>(`/submissions/status?case=${encodeURIComponent(value)}`)
     await router.replace({ query: { case: data.value.caseNo } })
+
+    if (!saved.value.some((item) => item.caseNo === data.value?.caseNo)) {
+      saveCase({ caseNo: data.value.caseNo, title: data.value.note || '提交', createdAt: data.value.createdAt })
+      saved.value = listCases()
+    }
   } catch (caught) {
     error.value = (caught as Error).message
   } finally {
     loading.value = false
   }
+}
+
+function pick(item: SavedCase) {
+  caseNo.value = item.caseNo
+  void check()
+}
+
+function drop(item: SavedCase) {
+  forgetCase(item.caseNo)
+  saved.value = listCases()
 }
 
 function statusType(status: CaseStatus) {
@@ -89,6 +106,16 @@ onMounted(() => {
       <n-button type="primary" :loading="loading" @click="check">查询</n-button>
     </n-space>
     <div v-if="error" class="error-text">{{ error }}</div>
+  </n-card>
+
+  <n-card v-if="saved.length" :bordered="false" class="card" title="本机提交记录">
+    <p class="muted small">这台浏览器提交过的编号，只存在本地。</p>
+    <div v-for="item in saved" :key="item.caseNo" class="case-row">
+      <a href="#" class="mono" @click.prevent="pick(item)">{{ item.caseNo }}</a>
+      <span class="muted small grow">{{ item.title }}</span>
+      <span class="muted small">{{ formatTime(item.createdAt) }}</span>
+      <n-button size="tiny" quaternary @click="drop(item)">移除</n-button>
+    </div>
   </n-card>
 
   <n-card v-if="data" :bordered="false" class="card" :title="data.caseNo">
@@ -142,5 +169,25 @@ onMounted(() => {
   margin: 20px 0 10px;
   font-size: 13px;
   opacity: 0.6;
+}
+
+.case-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.14);
+}
+
+.case-row:last-child {
+  border-bottom: 0;
+}
+
+.case-row .grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

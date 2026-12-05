@@ -79,6 +79,8 @@ export interface ReviewItem {
   decisionNote: string | null
   decisionReasons: string[]
   commitSha: string | null
+  ip: string | null
+  extraNote: string | null
   changeCount: number
 }
 
@@ -104,6 +106,16 @@ export interface ReviewDetail {
 export interface ReasonItem {
   id: number
   label: string
+}
+
+export interface AccountConflict {
+  platform: string
+  id: string
+  caseNo: string
+  status: CaseStatus
+  reasons: string[]
+  note: string | null
+  createdAt: number
 }
 
 export interface Reasons {

@@ -30,6 +30,8 @@ interface SubmissionRow {
   decision_note: string | null
   decision_reasons: string | null
   commit_sha: string | null
+  ip: string | null
+  extra_note: string | null
   change_count?: number
 }
 
@@ -69,6 +71,8 @@ function toSummary(row: SubmissionRow) {
     decisionNote: row.decision_note,
     decisionReasons: row.decision_reasons ? (JSON.parse(row.decision_reasons) as string[]) : [],
     commitSha: row.commit_sha,
+    ip: row.ip,
+    extraNote: row.extra_note,
     changeCount: row.change_count ?? 0,
   }
 }
@@ -76,7 +80,7 @@ function toSummary(row: SubmissionRow) {
 async function getSubmission(env: AppEnv['Bindings'], id: string): Promise<SubmissionRow | null> {
   return env.DB.prepare(
     `SELECT id, case_no, note, contact, status, created_at, decided_at, decided_by, decision_note,
-            decision_reasons, commit_sha,
+            decision_reasons, commit_sha, ip, extra_note,
             (SELECT COUNT(*) FROM changes c WHERE c.submission_id = submissions.id) AS change_count
        FROM submissions WHERE id = ?`,
   )
@@ -131,7 +135,7 @@ routes.get('/submissions', async (c) => {
 
   const rows = await c.env.DB.prepare(
     `SELECT s.id, s.case_no, s.note, s.contact, s.status, s.created_at, s.decided_at, s.decided_by,
-            s.decision_note, s.decision_reasons, s.commit_sha,
+            s.decision_note, s.decision_reasons, s.commit_sha, s.ip, s.extra_note,
             (SELECT COUNT(*) FROM changes c WHERE c.submission_id = s.id) AS change_count
        FROM submissions s
        ${where}
