@@ -145,16 +145,10 @@ onMounted(async () => {
         <n-notification-provider>
           <div class="shell">
             <header class="topbar">
-              <RouterLink to="/" class="brand">submit<span>.vtbs.moe</span></RouterLink>
+              <RouterLink to="/" class="brand">submitvtb<span>.r18g.fun</span></RouterLink>
 
-              <n-menu
-                mode="horizontal"
-                responsive
-                :value="activeKey"
-                :options="menuOptions"
-                class="menu"
-                @update:value="onMenuSelect"
-              />
+              <n-menu mode="horizontal" responsive :value="activeKey" :options="menuOptions" class="menu"
+                @update:value="onMenuSelect" />
 
               <div class="actions">
                 <n-dropdown trigger="click" :options="themeOptions" @select="onThemeSelect">
