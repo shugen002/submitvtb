@@ -25,12 +25,24 @@ cd apps/api
 # wrangler 没登录过时，先借 cf 的 OAuth token
 $env:CLOUDFLARE_API_TOKEN = (Get-Content "$env:APPDATA\xdg.config\cloudflare\config\default.json" -Raw | ConvertFrom-Json).oauth_token
 
-npx wrangler secret put GITHUB_TOKEN               # PAT：dd-center/vdb，只要 Contents: Read and write
+# 推荐：复制 token 到剪贴板后跑这个，它会先验证再上传
+pwsh ../scripts/set-github-token.ps1
+
 npx wrangler secret put GITHUB_OAUTH_CLIENT_ID     # OAuth App
 npx wrangler secret put GITHUB_OAUTH_CLIENT_SECRET
 ```
 
 secret 上传即生效，不需要重新 deploy。
+
+`GET /api/health` 会告诉你 token 的状态：
+
+```json
+{ "github": { "configured": true, "ok": true, "login": "your-bot", "tokenShape": "fine-grained" } }
+```
+
+- `tokenShape: "unknown"` → 存进去的不是 token 本身（多半是粘贴时混进了别的内容）
+- `ok: false` + `status: 401` → GitHub 不认这个 token（过期、被撤销、或复制不全）
+- `ok: true` 但批准时报 403/404 → 缺 `Contents: Read and write`，或组织未批准该 fine-grained token
 
 ### OAuth App
 

@@ -12,6 +12,26 @@ export function isMockMode(env: Env): boolean {
   return env.MOCK_GITHUB === '1'
 }
 
+/**
+ * Secrets arrive by copy-paste, so accept the shapes people actually paste:
+ * line wraps, stray spaces, BOM/zero-width characters, quotes, or a leading
+ * "Bearer ". Tokens never contain whitespace, so it is safe to drop it all.
+ */
+export function normalizeToken(raw: string | undefined): string {
+  return (raw ?? '')
+    .replace(/[\uFEFF\u200B\s]/g, '')
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/^bearer/i, '')
+    .replace(/^token/i, '')
+}
+
+export function tokenShape(token: string): 'fine-grained' | 'classic' | 'unknown' | 'empty' {
+  if (!token) return 'empty'
+  if (token.startsWith('github_pat_')) return 'fine-grained'
+  if (/^gh[pousr]_/.test(token)) return 'classic'
+  return 'unknown'
+}
+
 function weakSha(input: string): string {
   let hash = 0x811c9dc5
   for (let i = 0; i < input.length; i++) {
@@ -59,7 +79,7 @@ export class GitHubClient {
 
   /** Secrets pasted through a shell pipe often carry a trailing newline. */
   private get token(): string {
-    return (this.env.GITHUB_TOKEN ?? '').trim()
+    return normalizeToken(this.env.GITHUB_TOKEN)
   }
 
   private get repoPath(): string {
@@ -230,12 +250,14 @@ export interface GitHubStatus {
   ok: boolean
   login?: string
   status?: number
+  tokenShape?: 'fine-grained' | 'classic' | 'unknown' | 'empty'
 }
 
 /** Cheap self-check for the health endpoint; cached so it is not called per request. */
 export async function githubStatus(env: Env): Promise<GitHubStatus> {
-  const token = (env.GITHUB_TOKEN ?? '').trim()
-  if (!token) return { configured: false, ok: false }
+  const token = normalizeToken(env.GITHUB_TOKEN)
+  const shape = tokenShape(token)
+  if (!token) return { configured: false, ok: false, tokenShape: shape }
 
   const cached = await env.CACHE.get<GitHubStatus>('diag:github', 'json')
   if (cached) return cached
@@ -249,12 +271,18 @@ export async function githubStatus(env: Env): Promise<GitHubStatus> {
       },
     })
     const data = response.ok ? ((await response.json()) as GitHubUser) : null
-    const result: GitHubStatus = { configured: true, ok: response.ok, login: data?.login, status: response.status }
+    const result: GitHubStatus = {
+      configured: true,
+      ok: response.ok,
+      login: data?.login,
+      status: response.status,
+      tokenShape: shape,
+    }
     // Cache failures briefly so a freshly fixed token shows up quickly.
     await env.CACHE.put('diag:github', JSON.stringify(result), { expirationTtl: result.ok ? 300 : 60 })
     return result
   } catch {
-    return { configured: true, ok: false, status: 0 }
+    return { configured: true, ok: false, status: 0, tokenShape: shape }
   }
 }
 

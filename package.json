@@ -14,6 +14,7 @@
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "db:migrate": "pnpm --filter @submit-vdb/api db:migrate",
+    "token:set": "pwsh -NoProfile -File scripts/set-github-token.ps1",
     "deploy:api": "pnpm --filter @submit-vdb/api deploy",
     "deploy:web": "pnpm --filter @submit-vdb/web deploy"
   },
