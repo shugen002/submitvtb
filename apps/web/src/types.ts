@@ -61,7 +61,7 @@ export interface Reviewer {
 
 export interface Me {
   reviewer: Reviewer | null
-  bootstrapAvailable: boolean
+  policy: { org: string; repo: string }
 }
 
 export interface ReviewItem {

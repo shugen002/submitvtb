@@ -12,13 +12,14 @@ export interface Env {
   TURNSTILE_SITE_KEY: string
   RATE_LIMIT_PER_HOUR: string
 
+  /** Organization whose members may review (default dd-center). */
+  AUTH_ORG: string
+
   /** Fine-grained PAT with contents:write on the vdb repository. */
   GITHUB_TOKEN: string
   GITHUB_OAUTH_CLIENT_ID: string
   GITHUB_OAUTH_CLIENT_SECRET: string
   TURNSTILE_SECRET: string
-  /** One-time token used to create the very first admin account. */
-  ADMIN_BOOTSTRAP_TOKEN?: string
   /** "1" enables GET /api/auth/dev-login for local development only. */
   DEV_LOGIN?: string
   /** "1" makes git reads/commits run against the local KV snapshot (dev only). */

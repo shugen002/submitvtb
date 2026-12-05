@@ -7,4 +7,3 @@ dist/
 coverage/
 *.log
 .vite/
-apps/api/.bootstrap-token

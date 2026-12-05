@@ -16,6 +16,8 @@ GITHUB_BRANCH = "master"
 # Public JSON endpoint used to cache the dataset (gh-pages of the vdb repo).
 VDB_JSON_URL = "https://vdb.vtbs.moe/json"
 SITE_NAME = "submit.vtbs.moe"
+# Members of this organization may review. No local allow-list is kept.
+AUTH_ORG = "dd-center"
 # Where the Pages app is served; used for CORS + OAuth redirects back to the UI.
 PUBLIC_ORIGIN = "https://submitvtb.r18g.fun"
 # Cloudflare Turnstile site key for submitvtb.r18g.fun.

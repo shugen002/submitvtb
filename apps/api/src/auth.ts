@@ -5,9 +5,9 @@ export const SESSION_COOKIE = 'svdb_sid'
 export const OAUTH_STATE_COOKIE = 'svdb_oauth'
 const SESSION_TTL_SECONDS = 7 * 24 * 3600
 
-interface SessionJoinRow {
+interface SessionRow {
   github_id: number
-  login: string
+  login: string | null
   role: 'reviewer' | 'admin'
 }
 
@@ -27,27 +27,28 @@ export function cookieOptions(env: Env, request: Request) {
   } as const
 }
 
+/** The session carries the role GitHub reported at login time. */
 export async function currentReviewer(env: Env, request: Request): Promise<Reviewer | null> {
   const sid = parseCookie(request.headers.get('cookie'), SESSION_COOKIE)
   if (!sid) return null
 
   const row = await env.DB.prepare(
-    `SELECT r.github_id, r.login, r.role
-       FROM sessions s
-       JOIN reviewers r ON r.github_id = s.github_id
-      WHERE s.id = ? AND s.expires_at > ?`,
+    'SELECT github_id, login, role FROM sessions WHERE id = ? AND expires_at > ?',
   )
     .bind(sid, Date.now())
-    .first<SessionJoinRow>()
+    .first<SessionRow>()
 
-  return row ?? null
+  if (!row?.login) return null
+  return { github_id: row.github_id, login: row.login, role: row.role }
 }
 
 export async function createSession(env: Env, reviewer: Reviewer): Promise<string> {
   const sid = randomId(24)
   const now = Date.now()
-  await env.DB.prepare('INSERT INTO sessions (id, github_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
-    .bind(sid, reviewer.github_id, now, now + SESSION_TTL_SECONDS * 1000)
+  await env.DB.prepare(
+    'INSERT INTO sessions (id, github_id, login, role, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+  )
+    .bind(sid, reviewer.github_id, reviewer.login, reviewer.role, now, now + SESSION_TTL_SECONDS * 1000)
     .run()
   return sid
 }
@@ -64,11 +65,6 @@ export function sessionCookie(env: Env, request: Request, sid: string): string {
 
 export function clearSessionCookie(env: Env, request: Request): string {
   return serializeCookie(SESSION_COOKIE, '', { ...cookieOptions(env, request), maxAge: 0 })
-}
-
-export async function reviewerCount(env: Env): Promise<number> {
-  const row = await env.DB.prepare('SELECT COUNT(*) AS count FROM reviewers').first<{ count: number }>()
-  return row?.count ?? 0
 }
 
 export async function appendAudit(

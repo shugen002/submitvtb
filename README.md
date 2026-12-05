@@ -53,6 +53,10 @@ Cloudflare Worker (Hono)
 6. 逐文件结果写回 D1（applied / skipped），写审计日志，并就地修补 KV 快照，
    让后续提交立刻能看到刚合入的数据（不必等 CI 重新发布）。
 
+审核员权限不在本站维护：登录时用本人的 OAuth token 问一次 GitHub
+（`organization.viewerIsAMember` + `repository.viewerPermission`），
+`dd-center` 成员或 `vdb` 仓库协作者即可审核，仓库 admin/maintain 视为管理员。
+
 ## 目录
 
 ```
@@ -87,17 +91,9 @@ pnpm dev
 **没有 GitHub token 时会自动进入 mock 模式**：读文件走 `vdb.vtbs.moe` 快照，
 批准只修改本地 KV 快照，不会真的 push。这样 `wrangler dev` 零配置可用。
 
-要登录审核台，先在本地插一条审核员和会话：
-
-```bash
-cd apps/api
-npx wrangler d1 execute submit-vdb --local --command \
-  "INSERT INTO reviewers (github_id, login, role, created_at, created_by) VALUES (1,'you','admin',0,'manual')"
-```
-
-然后把 `.dev.vars` 里的 `DEV_LOGIN` 设为 `1`，访问
-`http://localhost:5173/api/auth/dev-login?login=you&redirect=/review`。
-`DEV_LOGIN` 默认关闭，生产环境绝不要打开。
+要登录审核台，把 `.dev.vars` 里的 `DEV_LOGIN` 设为 `1`，访问
+`http://localhost:5173/api/auth/dev-login?login=you&role=admin&redirect=/review`。
+它直接发一个本地会话，不经过 GitHub。`DEV_LOGIN` 默认关闭，生产环境绝不要打开。
 
 ## 测试
 
@@ -123,10 +119,10 @@ pnpm build       # 前端生产构建
 | `RATE_LIMIT_PER_HOUR` | `wrangler.toml` | 每个 IP 每小时提交上限 |
 | `DEV_LOGIN` | `wrangler.toml` | 本地开发登录开关，生产必须为 `0` |
 | `MOCK_GITHUB` | `wrangler.toml` | 本地 mock 开关，生产必须为 `0` |
+| `AUTH_ORG` | `wrangler.toml` | 哪些人的 GitHub 账号可以审核，默认 `dd-center` |
 | `GITHUB_TOKEN` | secret | 对 vdb 仓库有 Contents 读写权限的 PAT |
 | `GITHUB_OAUTH_CLIENT_ID` / `_SECRET` | secret | 审核员登录用的 OAuth App |
 | `TURNSTILE_SECRET` | secret | Turnstile 服务端密钥 |
-| `ADMIN_BOOTSTRAP_TOKEN` | secret | 创建第一名管理员用的一次性令牌 |
 
 ## 已知取舍
 

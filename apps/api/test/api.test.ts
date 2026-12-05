@@ -33,6 +33,7 @@ function makeEnv(overrides: Partial<Env> = {}): Env {
     PUBLIC_ORIGIN: 'http://localhost:5173',
     TURNSTILE_SITE_KEY: 'key',
     RATE_LIMIT_PER_HOUR: '30',
+    AUTH_ORG: 'dd-center',
     GITHUB_TOKEN: '',
     GITHUB_OAUTH_CLIENT_ID: '',
     GITHUB_OAUTH_CLIENT_SECRET: '',

@@ -12,10 +12,7 @@ GITHUB_OAUTH_CLIENT_SECRET=
 # Cloudflare Turnstile. The test secret always passes server-side.
 TURNSTILE_SECRET=1x0000000000000000000000000000000AA
 
-# One-time token to create the first admin (see POST /api/auth/bootstrap).
-ADMIN_BOOTSTRAP_TOKEN=
-
-# "1" enables GET /api/auth/dev-login?login=<reviewer> for local development.
+# "1" enables GET /api/auth/dev-login?login=<name> for local development.
 DEV_LOGIN=0
 
 # "1" keeps git reads/commits local (no GitHub calls). Dev only.

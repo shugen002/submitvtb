@@ -126,32 +126,35 @@ Base URL：同域 `/api`（可用 `VITE_API_BASE` 改）。除特别说明外均
 
 ### `GET /api/auth/github?redirect=/review`
 
-302 到 GitHub 授权页。回调地址为 `/api/auth/github/callback`。
+302 到 GitHub 授权页（scope `read:user read:org`）。回调地址为 `/api/auth/github/callback`。
 
 ### `GET /api/auth/github/callback?code=&state=`
 
-校验 `state` → 换 access token → 取用户 → 查 `reviewers` 表。
-不在名单内跳回 `/login?error=not_allowed`；在名单内建立会话（HttpOnly Cookie，7 天）。
+校验 `state` → 换 access token → 取用户 → 用**该 token** 跑一次 GraphQL：
+
+```graphql
+{ organization(login: "dd-center") { viewerIsAMember }
+  repository(owner: "dd-center", name: "vdb") { viewerPermission } }
+```
+
+组织成员或仓库协作者 → 建立会话（HttpOnly Cookie，7 天）；否则跳回
+`/login?error=not_allowed&reason=…`。GraphQL 不可用时回退到
+`GET /user/memberships/orgs/{org}` + `GET /repos/{owner}/{repo}`。
 
 ### `GET /api/auth/me`
 
 ```json
-{ "reviewer": { "github_id": 1, "login": "you", "role": "admin" }, "bootstrapAvailable": false }
+{
+  "reviewer": { "github_id": 1, "login": "you", "role": "admin" },
+  "policy": { "org": "dd-center", "repo": "dd-center/vdb" }
+}
 ```
 
 ### `POST /api/auth/logout`
 
-### `POST /api/auth/bootstrap`
+### `GET /api/auth/dev-login?login=<name>&role=admin&redirect=/review`
 
-仅在 `reviewers` 表为空且 `ADMIN_BOOTSTRAP_TOKEN` 匹配时可用。
-
-```json
-{ "token": "…", "login": "octocat" }
-```
-
-### `GET /api/auth/dev-login?login=<reviewer>&redirect=/review`
-
-仅 `DEV_LOGIN=1` 时存在，用于本地开发，生产必须关闭。
+仅 `DEV_LOGIN=1` 时存在，直接发一个本地会话，用于本地开发，生产必须关闭。
 
 ## 审核（需登录）
 
@@ -214,7 +217,7 @@ Base URL：同域 `/api`（可用 `VITE_API_BASE` 改）。除特别说明外均
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/api/admin/reviewers` | 审核员列表 |
-| `POST` | `/api/admin/reviewers` | `{ "login": "octocat", "role": "reviewer" }`，按 GitHub 用户名添加/改角色 |
-| `DELETE` | `/api/admin/reviewers/:githubId` | 移除；最后一名 admin 不能删 |
+| `GET` | `/api/admin/policy` | 当前的授权规则（组织、仓库、角色映射） |
 | `GET` | `/api/admin/audit?limit=50` | 审计日志 |
+
+没有审核员 CRUD：权限由 GitHub 在登录时判定。

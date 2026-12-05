@@ -79,11 +79,26 @@ Worker 不逐文件读 GitHub 来拼数据集，而是缓存 `vdb.vtbs.moe/json/
 查询码 8 位（去掉了易混淆字符），数据库只存 SHA-256，泄漏数据库也拿不到明文。
 代价是查询码丢了就找不回来——这是有意的取舍。
 
-### 8. 审核员用 GitHub OAuth，但只用来验明身份
+### 8. 审核权限来自 GitHub，本站不维护名单
 
-审核权限完全由 D1 的 `reviewers` 表决定，OAuth 只负责「你是 @someone」。
-第一次用 bootstrap token 建 admin，之后在 `/admin` 里加人。
-不需要给审核员任何仓库权限，也不需要他们本地装 git。
+早期版本用一张 `reviewers` 表 + 一次性 bootstrap token 建第一个管理员。这等于把
+GitHub 已经维护好的东西再抄一遍，还得处理「谁加人、谁删人、第一个管理员怎么来」。
+
+现在登录时用**登录者本人的 OAuth token** 跑一次 GraphQL：
+
+```graphql
+{ organization(login: "dd-center") { viewerIsAMember }
+  repository(owner: "dd-center", name: "vdb") { viewerPermission } }
+```
+
+- `viewerIsAMember` → dd-center 成员
+- `viewerPermission` → vdb 仓库里的角色（ADMIN / MAINTAIN / WRITE / TRIAGE / READ）
+
+任一满足即可审核；仓库 admin/maintain 视为管理员。用本人的 token 而不是 bot token，
+好处是 bot PAT 不需要 `read:org` 或 Administration 权限，最小权限原则。
+
+代价是角色在登录时固化到会话里（7 天），被移出组织后最长 7 天仍可审核。
+需要立刻生效就删 `sessions` 行——这是有意的取舍，换取每个请求零 GitHub 调用。
 
 ### 9. 没有 token 时的 mock 模式
 

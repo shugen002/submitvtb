@@ -30,13 +30,12 @@ npx wrangler secret put GITHUB_TOKEN
 npx wrangler secret put GITHUB_OAUTH_CLIENT_ID
 npx wrangler secret put GITHUB_OAUTH_CLIENT_SECRET
 npx wrangler secret put TURNSTILE_SECRET
-npx wrangler secret put ADMIN_BOOTSTRAP_TOKEN
 ```
 
-- `GITHUB_TOKEN`：Fine-grained PAT，仅授权 `dd-center/vdb`，权限 `Contents: Read and write`。
-  不需要 Actions / PR / Issues 权限。
+- `GITHUB_TOKEN`：Fine-grained PAT，仅授权 `dd-center/vdb`，权限只要 `Contents: Read and write`。
+  不需要 Actions / PR / Issues / Organization 权限——审核权限是用登录者本人的
+  OAuth token 问 GitHub 的，与这个 bot token 无关。
 - `TURNSTILE_SECRET`：Cloudflare Dashboard → Turnstile → 站点 → Secret Key。
-- `ADMIN_BOOTSTRAP_TOKEN`：随便生成一串，用完即失效（只在审核员表为空时有效）。
 
 ## 3. GitHub OAuth App
 
@@ -82,13 +81,19 @@ routes = [
 如果确实要跨域（例如 API 在 `api.example.com`），本项目会自动把 Cookie 切成
 `SameSite=None; Secure`，但这依赖浏览器允许第三方 Cookie，不推荐。
 
-## 7. 创建第一名管理员
+## 7. 登录即用
 
-打开 `https://<域名>/login`，页面会显示「初始化第一名管理员」，
-填入 `ADMIN_BOOTSTRAP_TOKEN` 和一个 GitHub 用户名即可。
-创建成功后该入口自动消失（审核员表非空）。
+没有需要创建的管理员。打开 `https://<域名>/login`，用 GitHub 登录即可：
 
-之后在 `/admin` 里添加其他审核员。
+- `dd-center` 组织成员 → 审核员
+- `dd-center/vdb` 仓库协作者（read 及以上）→ 审核员
+- 仓库 admin / maintain → 管理员（能看审计日志）
+
+授权范围是 `read:user read:org`，GitHub 会显示一次授权确认页。
+判定发生在登录那一刻，会话 7 天；把人移出组织后，最长 7 天内仍可审核，
+需要立即失效的话删掉 `sessions` 里对应行即可。
+
+判定失败会跳回 `/login?error=not_allowed` 并带上原因。
 
 ## 8. 验证
 
