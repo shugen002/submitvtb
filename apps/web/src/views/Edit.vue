@@ -57,7 +57,7 @@ const issues = ref<ValidationIssue[]>([])
 const submitted = ref<SubmissionResult | null>(null)
 const conflicts = ref<AccountConflict[]>([])
 const extraNote = ref('')
-const retryChanges = ref<unknown[] | null>(null)
+const retryChange = ref<unknown | null>(null)
 
 const missingAccount = computed(
   () => type.value === 'vtuber' && !accounts.value.some((account) => account.id.trim()),
@@ -234,7 +234,7 @@ function firstTitle(): string {
   return '未命名'
 }
 
-async function send(changes: unknown[]) {
+async function send(change: unknown) {
   error.value = null
   issues.value = []
   submitting.value = true
@@ -246,12 +246,12 @@ async function send(changes: unknown[]) {
         contact: contact.value,
         extraNote: extraNote.value || undefined,
         turnstileToken: turnstileToken.value,
-        changes,
+        change,
       }),
     })
     submitted.value = result
     conflicts.value = []
-    retryChanges.value = null
+    retryChange.value = null
     saveCase({ caseNo: result.caseNo, title: firstTitle(), createdAt: result.createdAt })
     message.success(`已提交，编号 ${result.caseNo}`)
   } catch (caught) {
@@ -260,7 +260,7 @@ async function send(changes: unknown[]) {
       const details = caught.details as { issues?: ValidationIssue[]; conflicts?: AccountConflict[] } | null
       issues.value = details?.issues ?? []
       conflicts.value = caught.code === 'account_conflict' ? (details?.conflicts ?? []) : []
-      retryChanges.value = conflicts.value.length ? changes : null
+      retryChange.value = conflicts.value.length ? change : null
     } else {
       error.value = String(caught)
     }
@@ -270,8 +270,8 @@ async function send(changes: unknown[]) {
 }
 
 async function retry() {
-  if (!retryChanges.value) return
-  await send(retryChanges.value)
+  if (!retryChange.value) return
+  await send(retryChange.value)
 }
 
 async function submit() {
@@ -289,7 +289,7 @@ async function submit() {
     return
   }
 
-  await send([{ file: normalized.file, action: 'put', content, baseBlobSha: sha.value }])
+  await send({ file: normalized.file, action: 'put', content, baseBlobSha: sha.value })
 }
 
 function removeEntry() {
@@ -300,7 +300,7 @@ function removeEntry() {
     positiveText: '提交移除',
     negativeText: '取消',
     onPositiveClick: async () => {
-      await send([{ file: props.file, action: 'delete', baseBlobSha: sha.value }])
+      await send({ file: props.file, action: 'delete', baseBlobSha: sha.value })
     },
   })
 }
@@ -463,17 +463,16 @@ watch(() => props.file, load)
 
       <n-collapse :bordered="false" class="advanced">
         <n-collapse-item title="高级设置" name="advanced">
-          <n-form-item label="资料标识">
-            <n-input
-              v-model:value="fileName"
-              :placeholder="isNew ? '留空会根据名字自动生成' : ''"
-              @blur="checkConflict"
-            />
+          <n-form-item v-if="isNew" label="资料标识">
+            <n-input v-model:value="fileName" placeholder="留空会根据名字自动生成" @blur="checkConflict" />
             <template #feedback>
               <span v-if="nameConflict" class="warn-text">{{ nameConflict }}</span>
-              <span v-else class="muted small">很少需要改。改它相当于换成另一条资料；新建时留空即可。</span>
+              <span v-else class="muted small">很少需要改。留空即可，系统会按名字自动生成。</span>
             </template>
           </n-form-item>
+          <div v-else class="muted small">
+            资料标识：<span class="mono">{{ file }}</span>（不可修改，一次提交只能改动这一条）
+          </div>
         </n-collapse-item>
 
         <n-collapse-item title="原始数据" name="json">

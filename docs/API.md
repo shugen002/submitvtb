@@ -79,21 +79,20 @@ Base URL：同域 `/api`（可用 `VITE_API_BASE` 改）。除特别说明外均
   "note": "补充了 bilibili 直播间账号",
   "contact": "optional",
   "turnstileToken": "0.xxx",
-  "changes": [
-    {
-      "file": "测试条目",
-      "action": "put",
-      "baseBlobSha": "9c1f…",
-      "content": { "name": { "cn": "测试条目" }, "accounts": { "bilibili": "123" } }
-    },
-    { "file": "旧条目", "action": "delete" }
-  ]
+  "change": {
+    "file": "测试条目",
+    "action": "put",
+    "baseBlobSha": "9c1f…",
+    "content": { "name": { "cn": "测试条目" }, "accounts": { "bilibili": "123" } }
+  }
 }
 ```
 
-- 一次 1–25 个文件，单个文件 ≤ 64 KB。
+- **一次只能提交一个文件**：`change` 是对象，不是数组；传 `changes` 数组会被 `400 no_change` 拒绝。
+- `action` 取 `put`（新增或修改）或 `delete`（移除）；单文件 ≤ 64 KB。
 - `baseBlobSha` 可选；带上才能在审核阶段检测「提交后被人改过」。
 - 校验不通过返回 `422 validation_failed`，`details.issues` 是完整问题列表。
+- 账号已存在于其他「待审核/观察中/已驳回」提交时返回 `422 account_conflict`，`details.conflicts` 带编号、状态与理由；请求带 `extraNote`（≥5 字）才会放行。
 
 成功 `201`：
 

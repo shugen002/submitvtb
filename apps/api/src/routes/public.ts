@@ -27,7 +27,6 @@ import {
 
 const routes = new Hono<AppEnv>()
 
-const MAX_CHANGES = 25
 const MAX_CONTENT_BYTES = 64 * 1024
 
 interface RawChange {
@@ -42,7 +41,7 @@ interface SubmissionInput {
   contact?: unknown
   extraNote?: unknown
   turnstileToken?: unknown
-  changes?: unknown
+  change?: unknown
 }
 
 function displayName(file: string, content: VtbFile): string {
@@ -177,40 +176,33 @@ routes.post('/submissions', async (c) => {
   const note = assertOptionalString(input.note, 'note', 2000)
   const contact = assertOptionalString(input.contact, 'contact', 200)
 
-  if (!Array.isArray(input.changes) || input.changes.length === 0) {
-    throw new ApiError(400, 'no_changes', '至少需要一个改动 / at least one change required')
-  }
-  if (input.changes.length > MAX_CHANGES) {
-    throw new ApiError(400, 'too_many_changes', `一次最多 ${MAX_CHANGES} 个文件 / too many files`)
+  // One submission = one entry. The body carries a single object, not a list,
+  // so the API shape itself makes batch edits impossible.
+  if (!isPlainObject(input.change)) {
+    throw new ApiError(400, 'no_change', '缺少 change / a single change object is required')
   }
 
   const dataset = await loadDataset(c.env)
-  const seen = new Set<string>()
-  const changes: FileChange[] = []
+  const raw = input.change
 
-  for (const raw of input.changes as RawChange[]) {
-    if (!isPlainObject(raw)) throw new ApiError(400, 'invalid_change', '改动格式错误 / invalid change')
-    if (typeof raw.file !== 'string') throw new ApiError(400, 'invalid_change', '缺少文件名 / missing file')
+  if (typeof raw.file !== 'string') throw new ApiError(400, 'invalid_change', '缺少文件名 / missing file')
 
-    const normalized = normalizeFilename(raw.file)
-    if (!normalized.ok) throw new ApiError(400, 'invalid_filename', normalized.error)
-    const file = normalized.file
-    if (seen.has(file)) throw new ApiError(400, 'duplicate_file', `重复的文件 / duplicated file: ${file}`)
-    seen.add(file)
+  const normalized = normalizeFilename(raw.file)
+  if (!normalized.ok) throw new ApiError(400, 'invalid_filename', normalized.error)
+  const file = normalized.file
 
-    const action = raw.action
-    if (action !== 'put' && action !== 'delete') {
-      throw new ApiError(400, 'invalid_change', `未知操作 / unknown action: ${String(action)}`)
+  const action = raw.action
+  if (action !== 'put' && action !== 'delete') {
+    throw new ApiError(400, 'invalid_change', `未知操作 / unknown action: ${String(action)}`)
+  }
+
+  let change: FileChange
+  if (action === 'delete') {
+    if (!dataset.files[file]) {
+      throw new ApiError(400, 'not_found', `条目不存在，无法删除 / no such entry: ${file}`)
     }
-
-    if (action === 'delete') {
-      if (!dataset.files[file]) {
-        throw new ApiError(400, 'not_found', `条目不存在，无法删除 / no such entry: ${file}`)
-      }
-      changes.push({ file, action: 'delete' })
-      continue
-    }
-
+    change = { file, action: 'delete' }
+  } else {
     if (!isPlainObject(raw.content)) {
       throw new ApiError(400, 'invalid_change', `缺少内容 / missing content: ${file}`)
     }
@@ -221,14 +213,15 @@ routes.post('/submissions', async (c) => {
     if (JSON.stringify(payload).length > MAX_CONTENT_BYTES) {
       throw new ApiError(413, 'content_too_large', `内容过大 / content too large: ${file}`)
     }
-
-    changes.push({
+    change = {
       file,
       action: 'put',
       content: payload,
       baseBlobSha: typeof raw.baseBlobSha === 'string' ? raw.baseBlobSha : undefined,
-    })
+    }
   }
+
+  const changes: FileChange[] = [change]
 
   const next = applyChanges(dataset.files, changes)
   const issues = validateFiles(next, {
