@@ -121,9 +121,13 @@ export class GitHubClient {
       return { sha: weakSha(text), text }
     }
 
+    // Encode each segment: encodeURIComponent would turn "vtbs/x.json" into
+    // "vtbs%2Fx.json", which the contents API does not resolve.
+    const encodedPath = path.split('/').map(encodeURIComponent).join('/')
+
     try {
       const data = await this.request<{ sha: string; content: string; encoding: string }>(
-        `/contents/${encodeURIComponent(path)}?ref=${encodeURIComponent(this.env.GITHUB_BRANCH)}`,
+        `/contents/${encodedPath}?ref=${encodeURIComponent(this.env.GITHUB_BRANCH)}`,
       )
       return { sha: data.sha, text: decodeBase64Utf8(data.content) }
     } catch (error) {
@@ -194,7 +198,12 @@ export async function commitFiles(
     const blobs = await Promise.all(
       files
         .filter((file) => file.content !== null)
-        .map(async (file) => ({ path: file.path, sha: await client.createBlob(file.content as string) } as TreeEntry)),
+        .map(async (file) => ({
+          path: file.path,
+          mode: '100644' as const,
+          type: 'blob' as const,
+          sha: await client.createBlob(file.content as string),
+        })),
     )
 
     const entries: TreeEntry[] = [
@@ -251,16 +260,19 @@ export interface GitHubStatus {
   login?: string
   status?: number
   tokenShape?: 'fine-grained' | 'classic' | 'unknown' | 'empty'
+  lastError?: { at: number; status: number; endpoint: string; message: string } | null
 }
 
 /** Cheap self-check for the health endpoint; cached so it is not called per request. */
 export async function githubStatus(env: Env): Promise<GitHubStatus> {
   const token = normalizeToken(env.GITHUB_TOKEN)
   const shape = tokenShape(token)
-  if (!token) return { configured: false, ok: false, tokenShape: shape }
+  const lastError = await env.CACHE.get<GitHubStatus['lastError']>('diag:github:last', 'json')
+
+  if (!token) return { configured: false, ok: false, tokenShape: shape, lastError }
 
   const cached = await env.CACHE.get<GitHubStatus>('diag:github', 'json')
-  if (cached) return cached
+  if (cached) return { ...cached, lastError }
 
   try {
     const response = await fetch(`${API}/user`, {
@@ -280,9 +292,9 @@ export async function githubStatus(env: Env): Promise<GitHubStatus> {
     }
     // Cache failures briefly so a freshly fixed token shows up quickly.
     await env.CACHE.put('diag:github', JSON.stringify(result), { expirationTtl: result.ok ? 300 : 60 })
-    return result
+    return { ...result, lastError }
   } catch {
-    return { configured: true, ok: false, status: 0, tokenShape: shape }
+    return { configured: true, ok: false, status: 0, tokenShape: shape, lastError }
   }
 }
 

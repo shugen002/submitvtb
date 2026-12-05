@@ -138,6 +138,7 @@ describe('commitFiles', () => {
   it('retries against a moved master and reports the attempt count', async () => {
     const env = makeEnv({ GITHUB_TOKEN: 'token' })
     let refUpdates = 0
+    let treePayload: { base_tree?: string; tree?: { path: string; mode?: string; type?: string; sha?: string | null }[] } | undefined
 
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
@@ -148,7 +149,10 @@ describe('commitFiles', () => {
       if (url.endsWith('/git/ref/heads/master') && method === 'GET') return json({ object: { sha: 'c1' } })
       if (url.endsWith('/git/commits/c1')) return json({ tree: { sha: 't1' } })
       if (url.endsWith('/git/blobs')) return json({ sha: 'blob1' })
-      if (url.endsWith('/git/trees')) return json({ sha: 'tree2' })
+      if (url.endsWith('/git/trees')) {
+        treePayload = JSON.parse(String(init?.body)) as typeof treePayload
+        return json({ sha: 'tree2' })
+      }
       if (url.endsWith('/git/commits') && method === 'POST') return json({ sha: 'c2' })
       if (url.endsWith('/git/refs/heads/master') && method === 'PATCH') {
         refUpdates += 1
@@ -163,5 +167,9 @@ describe('commitFiles', () => {
     expect('commit' in result).toBe(true)
     expect('attempts' in result && result.attempts).toBe(3)
     expect(refUpdates).toBe(3)
+
+    // GitHub rejects tree entries without a valid mode/type
+    // ("Must supply a valid tree.mode").
+    expect(treePayload?.tree?.[0]).toMatchObject({ path: 'vtbs/a.json', mode: '100644', type: 'blob', sha: 'blob1' })
   })
 })

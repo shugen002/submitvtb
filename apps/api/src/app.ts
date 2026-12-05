@@ -96,7 +96,7 @@ export function createApp() {
 
   app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Not Found' } }, 404))
 
-  app.onError((error, c) => {
+  app.onError(async (error, c) => {
     if (error instanceof ApiError) {
       return c.json(
         { error: { code: error.code, message: error.message, details: error.details ?? null } },
@@ -105,15 +105,43 @@ export function createApp() {
     }
     if (error instanceof GitHubError) {
       console.error('github error', error.status, error.endpoint, error.body)
+
+      let detail = ''
+      try {
+        const parsed = JSON.parse(error.body) as { message?: string; errors?: { message?: string }[] }
+        detail = [parsed.message, ...(parsed.errors ?? []).map((item) => item.message)]
+          .filter(Boolean)
+          .join('; ')
+      } catch {
+        // non-JSON body
+      }
+
+      // Keep the last failure where an operator can read it without log access.
+      try {
+        await c.env.CACHE.put(
+          'diag:github:last',
+          JSON.stringify({
+            at: Date.now(),
+            status: error.status,
+            endpoint: error.endpoint,
+            message: detail || error.body.slice(0, 300),
+          }),
+          { expirationTtl: 3600 },
+        )
+      } catch {
+        // diagnostics must never mask the real error
+      }
+
       const message =
         error.status === 401
           ? 'GITHUB_TOKEN 无效或已过期 / GitHub token is invalid or expired'
           : error.status === 403
             ? 'GitHub 拒绝访问：权限不足或触发限流 / forbidden by GitHub'
             : error.status === 404
-              ? `GitHub 上找不到 ${error.endpoint} / not found (check repository or branch)`
-              : `GitHub API 调用失败 (${error.status})`
-      return c.json({ error: { code: 'github_error', message } }, 502)
+              ? `GitHub 上找不到 ${error.endpoint} / not found`
+              : `GitHub API 调用失败 (${error.status})${detail ? `：${detail}` : ''}`
+
+      return c.json({ error: { code: 'github_error', message, details: { endpoint: error.endpoint } } }, 502)
     }
     console.error('unhandled error', error)
     return c.json({ error: { code: 'internal', message: '服务器内部错误 / internal error' } }, 500)
