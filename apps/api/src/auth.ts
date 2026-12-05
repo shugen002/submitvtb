@@ -20,6 +20,20 @@ function isCrossSite(env: Env, request: Request): boolean {
 }
 
 export function cookieOptions(env: Env, request: Request) {
+  let publicHost = ''
+  try {
+    publicHost = new URL(env.PUBLIC_ORIGIN).hostname
+  } catch {
+    // ignore
+  }
+
+  // Local dev: wrangler rewrites the request host to the route pattern, so a
+  // host comparison would wrongly look cross-site. SameSite=None also needs
+  // Secure, which the http://localhost page cannot satisfy.
+  if (publicHost === 'localhost' || publicHost === '127.0.0.1') {
+    return { secure: false, sameSite: 'Lax' } as const
+  }
+
   const secure = new URL(request.url).protocol === 'https:'
   return {
     secure,

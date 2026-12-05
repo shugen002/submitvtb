@@ -1,7 +1,21 @@
 <script setup lang="ts">
+import { h } from 'vue'
+import { NDataTable, NTag, type DataTableColumns } from 'naive-ui'
 import type { FieldDiff } from '../types'
 
 defineProps<{ diff: FieldDiff[] }>()
+
+const kindLabel: Record<FieldDiff['kind'], string> = {
+  added: '新增',
+  removed: '删除',
+  changed: '修改',
+}
+
+const kindType: Record<FieldDiff['kind'], 'success' | 'error' | 'warning'> = {
+  added: 'success',
+  removed: 'error',
+  changed: 'warning',
+}
 
 function format(value: unknown): string {
   if (value === undefined) return '—'
@@ -10,31 +24,29 @@ function format(value: unknown): string {
   return JSON.stringify(value)
 }
 
-const labels: Record<FieldDiff['kind'], string> = {
-  added: '新增',
-  removed: '删除',
-  changed: '修改',
-}
+const columns: DataTableColumns<FieldDiff> = [
+  { title: '字段', key: 'path', width: 190, ellipsis: { tooltip: true } },
+  {
+    title: '变更',
+    key: 'kind',
+    width: 84,
+    render: (row) =>
+      h(NTag, { size: 'small', bordered: false, type: kindType[row.kind] }, { default: () => kindLabel[row.kind] }),
+  },
+  { title: '原值', key: 'before', render: (row) => format(row.before) },
+  { title: '新值', key: 'after', render: (row) => format(row.after) },
+]
 </script>
 
 <template>
-  <div v-if="!diff.length" class="muted small">没有字段差异</div>
-  <table v-else class="diff">
-    <thead>
-      <tr>
-        <th>字段</th>
-        <th>变更</th>
-        <th>原值</th>
-        <th>新值</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr v-for="row in diff" :key="row.path + row.kind">
-        <td class="path">{{ row.path }}</td>
-        <td><span class="badge" :class="row.kind">{{ labels[row.kind] }}</span></td>
-        <td class="before">{{ format(row.before) }}</td>
-        <td class="after">{{ format(row.after) }}</td>
-      </tr>
-    </tbody>
-  </table>
+  <n-data-table
+    v-if="diff.length"
+    :columns="columns"
+    :data="diff"
+    :bordered="false"
+    :single-line="false"
+    :pagination="false"
+    size="small"
+  />
+  <div v-else class="muted small">没有字段差异</div>
 </template>

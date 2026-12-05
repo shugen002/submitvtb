@@ -1,11 +1,20 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { useRouter } from 'vue-router'
+import {
+  NButton,
+  NCard,
+  NEmpty,
+  NInput,
+  NPagination,
+  NSpin,
+  NTag,
+} from 'naive-ui'
 import { api } from '../api'
-import { metaState } from '../composables/meta'
 import type { VtbList } from '../types'
 
-const PAGE_SIZE = 30
+const router = useRouter()
+const PAGE_SIZE = 20
 
 const query = ref('')
 const page = ref(1)
@@ -13,7 +22,7 @@ const data = ref<VtbList | null>(null)
 const loading = ref(false)
 const error = ref<string | null>(null)
 
-const totalPages = computed(() => (data.value ? Math.max(1, Math.ceil(data.value.total / PAGE_SIZE)) : 1))
+const pageCount = computed(() => (data.value ? Math.max(1, Math.ceil(data.value.total / PAGE_SIZE)) : 1))
 
 async function load() {
   loading.value = true
@@ -38,57 +47,118 @@ watch(query, () => {
   timer = window.setTimeout(() => {
     page.value = 1
     void load()
-  }, 280)
+  }, 260)
 })
 
 watch(page, () => void load())
 onMounted(load)
+
+function open(file: string) {
+  router.push(`/edit/${encodeURIComponent(file)}`)
+}
 </script>
 
 <template>
-  <div class="row between">
+  <section class="hero">
     <h1>VTuber 数据库</h1>
-    <RouterLink class="btn primary" to="/new">＋ 新建条目</RouterLink>
-  </div>
+    <p>收录虚拟主播与所属社团的资料。编辑后提交，审核通过即上线。</p>
+    <div class="hero-actions">
+      <n-button type="primary" size="large" @click="router.push('/new?type=vtuber')">新建虚拟主播</n-button>
+      <n-button size="large" @click="router.push('/new?type=group')">新建社团</n-button>
+    </div>
+  </section>
 
-  <p class="muted small">
-    编辑后先存进本地草稿，确认无误再一次性提交；审核员在审核台查看差异、校验结果并批准或驳回。
-    批准后由服务端直接提交到 vdb 仓库，不再经过 Issue / PR。
-  </p>
+  <n-card :bordered="false" class="panel">
+    <n-input v-model:value="query" placeholder="搜索名字、文件名、平台账号…" clearable>
+      <template #prefix>
+        <span class="muted" style="font-size: 13px">搜索</span>
+      </template>
+    </n-input>
 
-  <div class="card">
-    <div class="field">
-      <input v-model="query" type="search" placeholder="搜索名字、文件名、平台账号…（空格分隔多个关键词）" />
+    <div class="list-head">
+      <span class="muted small" v-if="data">共 {{ data.total.toLocaleString() }} 条</span>
+      <span class="muted small" v-else>&nbsp;</span>
+      <span v-if="loading" class="muted small">加载中…</span>
     </div>
 
-    <div v-if="error" class="error">{{ error }}</div>
-    <div v-else-if="loading && !data" class="muted small"><span class="spinner"></span> 加载中…</div>
-    <div v-else-if="data" class="muted small">
-      共 {{ data.total.toLocaleString() }} 条结果
-      <template v-if="metaState.meta"> · 快照 {{ metaState.meta.stats.entries.toLocaleString() }} 条</template>
-    </div>
+    <n-spin :show="loading && !data">
+      <div v-if="error" class="error-text">{{ error }}</div>
 
-    <div v-if="data && data.items.length" class="list">
-      <div v-for="item in data.items" :key="item.file" class="list-item">
-        <div class="grow">
-          <RouterLink :to="`/edit/${encodeURIComponent(item.file)}`" class="mono">{{ item.name }}</RouterLink>
-          <span class="muted small"> · {{ item.file }}.json</span>
-          <div class="muted small ellipsis">
-            <span class="badge">{{ item.type }}</span>
-            <span v-if="item.bot" class="badge">bot</span>
-            <span v-if="item.group" class="badge">社团 {{ item.group }}</span>
-            <span>{{ item.accounts }} 个账号</span>
+      <div v-else-if="data && data.items.length" class="entries">
+        <div v-for="item in data.items" :key="item.file" class="entry">
+          <div class="entry-main">
+            <div class="entry-name">{{ item.name }}</div>
+            <div class="entry-sub">
+              <span class="mono">{{ item.file }}.json</span>
+              <n-tag size="small" :bordered="false">{{ item.type }}</n-tag>
+              <span v-if="item.bot" class="muted">机器人</span>
+              <span class="muted">{{ item.accounts }} 个账号</span>
+              <span v-if="item.group" class="muted">社团 {{ item.group }}</span>
+            </div>
           </div>
+          <n-button size="small" tertiary @click="open(item.file)">编辑</n-button>
         </div>
-        <RouterLink class="btn sm ghost" :to="`/edit/${encodeURIComponent(item.file)}`">编辑</RouterLink>
       </div>
-    </div>
-    <div v-else-if="data" class="muted small">没有匹配的条目。</div>
 
-    <div v-if="data && totalPages > 1" class="pagination">
-      <button class="btn sm" :disabled="page <= 1" @click="page -= 1">上一页</button>
-      <span class="muted small">{{ page }} / {{ totalPages }}</span>
-      <button class="btn sm" :disabled="page >= totalPages" @click="page += 1">下一页</button>
+      <n-empty v-else-if="data" description="没有匹配的资料" style="padding: 32px 0" />
+    </n-spin>
+
+    <div class="list-foot" v-if="pageCount > 1">
+      <n-pagination v-model:page="page" :page-count="pageCount" :page-slot="7" />
     </div>
-  </div>
+  </n-card>
 </template>
+
+<style scoped>
+.panel {
+  border-radius: 12px;
+}
+
+.list-head {
+  display: flex;
+  justify-content: space-between;
+  padding: 12px 4px 4px;
+}
+
+.entries {
+  display: flex;
+  flex-direction: column;
+}
+
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 4px;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.16);
+}
+
+.entry:last-child {
+  border-bottom: 0;
+}
+
+.entry-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.entry-sub {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  opacity: 0.6;
+  font-size: 12.5px;
+}
+
+.list-foot {
+  display: flex;
+  justify-content: center;
+  padding-top: 16px;
+}
+
+.error-text {
+  padding: 16px 4px;
+  color: #d03050;
+}
+</style>

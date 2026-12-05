@@ -143,9 +143,11 @@ routes.get('/submissions/:id', async (c) => {
       const content = change.content ? (JSON.parse(change.content) as VtbFile) : undefined
       const base = dataset.files[change.file]
       // A null base sha means the file did not exist when the change was made;
-      // if it exists now, somebody else created it in the meantime.
+      // if it exists now, somebody else created it in the meantime. Already
+      // decided changes are not conflicts any more.
       const drift =
-        change.base_blob_sha === null ? current !== null : (current?.sha ?? null) !== change.base_blob_sha
+        change.result === 'pending' &&
+        (change.base_blob_sha === null ? current !== null : (current?.sha ?? null) !== change.base_blob_sha)
       return {
         file: change.file,
         action: change.action,

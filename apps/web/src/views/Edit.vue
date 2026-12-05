@@ -1,6 +1,20 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  NButton,
+  NCard,
+  NCheckbox,
+  NCollapse,
+  NCollapseItem,
+  NForm,
+  NFormItem,
+  NInput,
+  NSelect,
+  NSpace,
+  NTag,
+  useMessage,
+} from 'naive-ui'
 import { normalizeFilename } from '@submit-vdb/vdb'
 import { api } from '../api'
 import { metaState } from '../composables/meta'
@@ -8,14 +22,16 @@ import { useDrafts } from '../stores/drafts'
 import type { VtbDetail, VtbFile } from '../types'
 
 const props = defineProps<{ file?: string }>()
+const route = useRoute()
 const router = useRouter()
+const message = useMessage()
 const drafts = useDrafts()
 
 const fileName = ref('')
 const names = ref<[string, string][]>([['cn', '']])
 const type = ref('vtuber')
 const bot = ref(false)
-const group = ref('')
+const group = ref<string | null>(null)
 const accounts = ref<{ platform: string; id: string }[]>([{ platform: 'bilibili', id: '' }])
 const rest = ref<Record<string, unknown>>({})
 
@@ -28,11 +44,23 @@ const saving = ref(false)
 const error = ref<string | null>(null)
 
 const isNew = computed(() => !props.file)
-const platforms = computed(() => metaState.meta?.platforms ?? [])
-const linkSyntax = computed<Record<string, string>>(() => ({
-  ...(metaState.meta?.linkSyntax ?? {}),
-  other: '请直接输入完整链接 {id}',
-}))
+const title = computed(() => {
+  if (!isNew.value) return `编辑 ${props.file}`
+  return type.value === 'group' ? '新建社团' : '新建虚拟主播'
+})
+
+const typeOptions = [
+  { label: '虚拟主播', value: 'vtuber' },
+  { label: '社团', value: 'group' },
+  { label: '粉丝 / 二创', value: 'fan' },
+  { label: '未知', value: 'unknow' },
+]
+
+const platformOptions = computed(() =>
+  (metaState.meta?.platforms ?? []).map((platform) => ({ label: platform, value: platform })),
+)
+
+const groupOptions = computed(() => groups.value.map((item) => ({ label: item, value: item })))
 
 function applyContent(file: string, content: VtbFile) {
   fileName.value = file
@@ -53,7 +81,7 @@ function applyContent(file: string, content: VtbFile) {
 
   type.value = (content.type as string) ?? 'vtuber'
   bot.value = !!content.bot
-  group.value = content.group ? String(content.group).replace(/\.json$/, '') : ''
+  group.value = content.group ? String(content.group).replace(/\.json$/, '') : null
 
   const { name: _name, accounts: _accounts, type: _type, bot: _bot, group: _group, ...restFields } = content
   rest.value = restFields as Record<string, unknown>
@@ -72,14 +100,16 @@ async function load() {
   error.value = null
   await drafts.ensureLoaded()
 
+  const initialType = String(route.query.type ?? 'vtuber')
   const file = props.file
+
   if (!file) {
     fileName.value = ''
     names.value = [['cn', '']]
     accounts.value = [{ platform: 'bilibili', id: '' }]
-    type.value = 'vtuber'
+    type.value = initialType === 'group' ? 'group' : 'vtuber'
     bot.value = false
-    group.value = ''
+    group.value = null
     rest.value = {}
     sha.value = undefined
     original.value = undefined
@@ -129,7 +159,7 @@ function buildContent(): VtbFile {
   if (Object.keys(accountMap).length) content.accounts = accountMap
   if (type.value !== 'vtuber') content.type = type.value
   if (bot.value) content.bot = true
-  if (group.value.trim()) content.group = group.value.trim().replace(/\.json$/, '')
+  if (group.value && type.value !== 'group') content.group = group.value.replace(/\.json$/, '')
   else delete content.group
 
   return content
@@ -144,8 +174,8 @@ async function save() {
   }
 
   const content = buildContent()
-  if (!content.name || !Object.keys(content.name).length) {
-    error.value = '至少填写一个名字 / at least one name is required'
+  if (!Object.keys(content.name).length) {
+    error.value = '请至少填写一个名字'
     return
   }
 
@@ -155,6 +185,7 @@ async function save() {
       await drafts.put(props.file, content, { deleting: true, original: original.value, baseBlobSha: sha.value })
     }
     await drafts.put(normalized.file, content, { original: original.value, baseBlobSha: sha.value })
+    message.success('已保存到草稿')
     await router.push('/drafts')
   } finally {
     saving.value = false
@@ -168,22 +199,11 @@ async function remove() {
     original: original.value,
     baseBlobSha: sha.value,
   })
+  message.success('已标记为删除，提交后生效')
   await router.push('/drafts')
 }
 
-function addName() {
-  names.value.push(['', ''])
-}
-
-function addAccount() {
-  accounts.value.push({ platform: 'bilibili', id: '' })
-}
-
-function accountUrl(platform: string, id: string): string {
-  const syntax = linkSyntax.value[platform]
-  if (!syntax) return ''
-  return syntax.replace('{id}', id || '{id}')
-}
+const preview = computed(() => JSON.stringify(buildContent(), null, 2))
 
 loadGroups()
 onMounted(load)
@@ -191,102 +211,169 @@ watch(() => props.file, load)
 </script>
 
 <template>
-  <div class="row between">
-    <h1>{{ isNew ? '新建条目' : `编辑 ${props.file}` }}</h1>
-    <RouterLink class="btn ghost" to="/">返回</RouterLink>
+  <div class="head">
+    <h1>{{ title }}</h1>
+    <n-space>
+      <n-button quaternary @click="router.push('/')">返回</n-button>
+      <n-button type="primary" :loading="saving" @click="save">保存到草稿</n-button>
+    </n-space>
   </div>
 
-  <div v-if="error" class="error">{{ error }}</div>
-  <div v-if="loading" class="muted"><span class="spinner"></span> 读取仓库内容…</div>
+  <div v-if="error" class="error-text">{{ error }}</div>
 
-  <div class="card">
-    <h2>文件名</h2>
-    <div class="field">
-      <label>文件名（一般用名字，不用写 .json）</label>
-      <div class="row">
-        <input v-model="fileName" :disabled="!isNew" style="max-width: 380px" />
-        <span class="muted small">.json</span>
+  <n-spin :show="loading">
+    <n-card :bordered="false" class="card">
+      <n-form label-placement="top" :show-require-mark="false">
+        <n-form-item label="文件名">
+          <n-input
+            v-model:value="fileName"
+            :disabled="!isNew"
+            placeholder="一般用名字，不需要写 .json"
+          >
+            <template #suffix><span class="muted">.json</span></template>
+          </n-input>
+          <template #feedback>
+            <span v-if="isNew" class="muted small">会作为这条资料的唯一标识，改文件名相当于新建一条。</span>
+            <span v-else class="muted small">改了文件名会同时移除旧文件。</span>
+          </template>
+        </n-form-item>
+
+        <n-form-item label="名字">
+          <div class="rows">
+            <div v-for="(pair, index) in names" :key="`name-${index}`" class="row">
+              <n-input v-model:value="pair[0]" placeholder="语言" style="width: 96px" />
+              <n-input v-model:value="pair[1]" placeholder="名字" />
+              <n-button
+                quaternary
+                type="error"
+                :disabled="names.length <= 1"
+                @click="names.splice(index, 1)"
+              >
+                删除
+              </n-button>
+            </div>
+            <n-button dashed size="small" @click="names.push(['', ''])">添加名字</n-button>
+          </div>
+          <template #feedback>
+            <span class="muted small">语言用 cn / jp / en 这类代码；第一条会作为默认显示名。</span>
+          </template>
+        </n-form-item>
+
+        <n-form-item label="类型">
+          <n-select v-model:value="type" :options="typeOptions" style="max-width: 220px" />
+        </n-form-item>
+
+        <n-form-item label="机器人">
+          <n-checkbox v-model:checked="bot">这是 24×7 自动运行的虚拟形象</n-checkbox>
+        </n-form-item>
+
+        <n-form-item v-if="type !== 'group'" label="所属社团">
+          <n-select
+            v-model:value="group"
+            :options="groupOptions"
+            filterable
+            clearable
+            placeholder="没有就留空"
+          />
+        </n-form-item>
+      </n-form>
+    </n-card>
+
+    <n-card :bordered="false" class="card" title="账号">
+      <div class="rows">
+        <div v-for="(account, index) in accounts" :key="`account-${index}`" class="row">
+          <n-select
+            v-model:value="account.platform"
+            :options="platformOptions"
+            filterable
+            style="width: 170px"
+          />
+          <n-input v-model:value="account.id" :placeholder="account.platform === 'other' ? '完整链接' : '账号 ID'" />
+          <n-button quaternary type="error" :disabled="accounts.length <= 1" @click="accounts.splice(index, 1)">
+            删除
+          </n-button>
+          <n-tag v-if="account.id && metaState.meta?.linkSyntax[account.platform]" size="small" :bordered="false">
+            <a
+              v-if="metaState.meta.linkSyntax[account.platform].replace('{id}', account.id).startsWith('http')"
+              :href="metaState.meta.linkSyntax[account.platform].replace('{id}', account.id)"
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              预览
+            </a>
+            <span v-else class="muted">—</span>
+          </n-tag>
+        </div>
+        <n-button dashed size="small" @click="accounts.push({ platform: 'bilibili', id: '' })">
+          添加账号
+        </n-button>
       </div>
-      <p v-if="!isNew" class="muted small">重命名会同时提交旧文件的删除。</p>
-    </div>
-  </div>
+    </n-card>
 
-  <div class="card">
-    <h2>名字</h2>
-    <p class="muted small">语言代码如 cn / jp / en；第一个填写的语言会作为默认名。</p>
-    <div v-for="(pair, index) in names" :key="`name-${index}`" class="row" style="margin-bottom: 8px">
-      <input v-model="pair[0]" placeholder="语言 (cn)" style="max-width: 100px" />
-      <input v-model="pair[1]" placeholder="名字" />
-      <button class="btn sm danger" :disabled="names.length <= 1" @click="names.splice(index, 1)">删除</button>
-    </div>
-    <button class="btn sm" @click="addName">＋ 添加名字</button>
-  </div>
+    <n-collapse :bordered="false" style="margin: 8px 0 20px">
+      <n-collapse-item title="查看数据预览" name="preview">
+        <pre class="code-block">{{ preview }}</pre>
+      </n-collapse-item>
+    </n-collapse>
 
-  <div class="card">
-    <h2>类型</h2>
-    <div class="grid two">
-      <div class="field">
-        <label>记录类型</label>
-        <select v-model="type">
-          <option value="vtuber">虚拟主播</option>
-          <option value="group">社团</option>
-          <option value="fan">粉丝 / 二创</option>
-          <option value="unknow">未知</option>
-        </select>
-      </div>
-      <div class="field">
-        <label>机器人</label>
-        <label class="row" style="margin: 0">
-          <input v-model="bot" type="checkbox" style="width: auto" />
-          <span>24×7 运行的机器人</span>
-        </label>
-      </div>
-    </div>
-    <p v-if="type === 'group'" class="warnbox small">
-      社团请单独建文件，社团成员各自建文件并用「所属社团」指向它，不要把成员账号写进社团文件。
-    </p>
-  </div>
-
-  <div class="card">
-    <h2>所属社团</h2>
-    <div class="field">
-      <label>社团文件名（不带 .json，无所属留空）</label>
-      <input v-model="group" list="group-list" placeholder="社团" />
-      <datalist id="group-list">
-        <option v-for="item in groups" :key="item" :value="item" />
-      </datalist>
-    </div>
-  </div>
-
-  <div class="card">
-    <h2>账号</h2>
-    <div v-for="(account, index) in accounts" :key="`account-${index}`" class="row" style="margin-bottom: 8px">
-      <select v-model="account.platform" style="max-width: 150px">
-        <option v-for="platform in platforms" :key="platform" :value="platform">{{ platform }}</option>
-        <option value="other">other</option>
-      </select>
-      <input v-model="account.id" :placeholder="account.platform === 'other' ? '完整链接' : '{id}'" />
-      <button class="btn sm danger" :disabled="accounts.length <= 1" @click="accounts.splice(index, 1)">删除</button>
-      <a
-        v-if="account.id && accountUrl(account.platform, account.id).startsWith('http')"
-        :href="accountUrl(account.platform, account.id)"
-        target="_blank"
-        rel="noreferrer noopener"
-        class="small"
-        >预览</a
-      >
-    </div>
-    <button class="btn sm" @click="addAccount">＋ 添加账号</button>
-  </div>
-
-  <div class="card">
-    <h2>数据预览</h2>
-    <pre>{{ JSON.stringify(buildContent(), null, 2) }}</pre>
-  </div>
-
-  <div class="row">
-    <button class="btn primary" :disabled="saving" @click="save">保存到草稿</button>
-    <RouterLink class="btn" to="/drafts">去提交</RouterLink>
-    <button v-if="!isNew" class="btn danger" @click="remove">标记删除</button>
-  </div>
+    <n-space>
+      <n-button type="primary" size="large" :loading="saving" @click="save">保存到草稿</n-button>
+      <n-button size="large" @click="router.push('/drafts')">去提交</n-button>
+      <n-button v-if="!isNew" size="large" quaternary type="error" @click="remove">标记删除</n-button>
+    </n-space>
+  </n-spin>
 </template>
+
+<style scoped>
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+.head h1 {
+  font-size: 22px;
+  margin: 0;
+}
+
+.card {
+  border-radius: 12px;
+  margin-bottom: 16px;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  align-items: stretch;
+}
+
+.rows > .n-button {
+  align-self: flex-start;
+}
+
+:deep(.n-form-item) {
+  margin-bottom: 20px;
+}
+
+:deep(.n-form-item:last-child) {
+  margin-bottom: 0;
+}
+
+:deep(.n-form-item-feedback-wrapper) {
+  padding-top: 4px;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.error-text {
+  color: #d03050;
+  margin-bottom: 12px;
+}
+</style>

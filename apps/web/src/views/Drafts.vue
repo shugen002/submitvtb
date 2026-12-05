@@ -1,15 +1,28 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { useRouter } from 'vue-router'
+import {
+  NButton,
+  NCard,
+  NEmpty,
+  NInput,
+  NResult,
+  NSpace,
+  NTag,
+  useDialog,
+  useMessage,
+} from 'naive-ui'
 import { diffDocument } from '@submit-vdb/vdb'
 import { ApiError, api } from '../api'
 import { metaState } from '../composables/meta'
 import { useDrafts } from '../stores/drafts'
 import type { SubmissionResult, ValidationIssue } from '../types'
-import { formatTime } from '../format'
 import DiffTable from '../components/DiffTable.vue'
 import Turnstile from '../components/Turnstile.vue'
 
+const router = useRouter()
+const message = useMessage()
+const dialog = useDialog()
 const drafts = useDrafts()
 
 const items = computed(() =>
@@ -29,8 +42,17 @@ const issues = ref<ValidationIssue[]>([])
 const result = ref<SubmissionResult | null>(null)
 const copied = ref(false)
 
-async function removeDraft(file: string) {
-  await drafts.remove(file)
+function discard(file: string) {
+  dialog.warning({
+    title: '丢弃草稿',
+    content: `确定不再修改「${file}」吗？`,
+    positiveText: '丢弃',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      await drafts.remove(file)
+      message.success('已丢弃')
+    },
+  })
 }
 
 async function copyCode() {
@@ -38,8 +60,9 @@ async function copyCode() {
   try {
     await navigator.clipboard.writeText(result.value.code)
     copied.value = true
+    message.success('查询码已复制')
   } catch {
-    copied.value = false
+    message.error('复制失败，请手动记录')
   }
 }
 
@@ -49,7 +72,7 @@ async function submit() {
   const changes = await drafts.toChanges()
 
   if (!changes.length) {
-    error.value = '没有需要提交的改动 / nothing to submit'
+    error.value = '没有需要提交的改动'
     return
   }
 
@@ -65,7 +88,6 @@ async function submit() {
       }),
     })
     await drafts.clear()
-    await copyCode()
   } catch (caught) {
     if (caught instanceof ApiError) {
       error.value = caught.message
@@ -81,73 +103,144 @@ async function submit() {
 </script>
 
 <template>
-  <h1>待提交的改动</h1>
-
-  <div v-if="result" class="card">
-    <div class="notice">提交成功，已进入审核队列。</div>
-    <p>查询码（只显示这一次，请自行保存）：</p>
-    <p class="mono" style="font-size: 22px; letter-spacing: 0.12em">{{ result.code }}</p>
-    <div class="row">
-      <button class="btn" @click="copyCode">{{ copied ? '已复制' : '复制查询码' }}</button>
-      <RouterLink class="btn" :to="`/status?code=${result.code}`">查看状态</RouterLink>
-      <RouterLink class="btn ghost" to="/">继续浏览</RouterLink>
-    </div>
-    <p v-if="result.warnings.length" class="small muted">
-      有 {{ result.warnings.length }} 条非阻断警告，审核员会看到同样的内容。
-    </p>
+  <div class="head">
+    <h1>我的草稿</h1>
+    <n-button quaternary @click="router.push('/')">继续浏览</n-button>
   </div>
 
-  <div v-if="error" class="error">{{ error }}</div>
-  <div v-if="issues.length" class="card tight">
-    <h3>校验未通过</h3>
-    <ul class="small">
-      <li v-for="(issue, index) in issues" :key="index" :class="{ muted: issue.severity === 'warning' }">
-        {{ issue.message }}
-      </li>
-    </ul>
-  </div>
-
-  <div v-if="!items.length && !result" class="card">
-    <p class="muted">草稿是空的。去 <RouterLink to="/">浏览</RouterLink> 或 <RouterLink to="/new">新建</RouterLink> 一个条目。</p>
-  </div>
-
-  <template v-if="items.length">
-    <div v-for="{ draft, diff } in items" :key="draft.file" class="card">
-      <div class="row between">
-        <div>
-          <strong>{{ draft.file }}.json</strong>
-          <span v-if="draft.deleting" class="badge removed">删除</span>
-          <span v-else-if="!draft.original" class="badge added">新增</span>
-          <span v-else class="badge changed">修改</span>
-          <span class="muted small"> · {{ formatTime(draft.updatedAt) }}</span>
+  <n-card v-if="result" :bordered="false" class="card">
+    <n-result status="success" title="已提交审核" description="审核通过后会直接上线，不需要你再操作。">
+      <template #footer>
+        <div class="code-wrap">
+          <div class="muted small">查询码（只显示这一次，请保存）</div>
+          <div class="code">{{ result.code }}</div>
+          <n-space justify="center">
+            <n-button @click="copyCode">{{ copied ? '已复制' : '复制查询码' }}</n-button>
+            <n-button type="primary" tag="a" :href="`/status?code=${result.code}`">查看进度</n-button>
+          </n-space>
         </div>
-        <div class="row">
-          <RouterLink class="btn sm ghost" :to="`/edit/${encodeURIComponent(draft.file)}`">继续编辑</RouterLink>
-          <button class="btn sm danger" @click="removeDraft(draft.file)">丢弃</button>
-        </div>
+      </template>
+    </n-result>
+  </n-card>
+
+  <template v-else>
+    <n-card v-if="error" :bordered="false" class="card">
+      <div class="error-text">{{ error }}</div>
+      <div v-if="issues.length" class="issues">
+        <div v-for="(issue, index) in issues" :key="index" class="issue">· {{ issue.message }}</div>
       </div>
+    </n-card>
+
+    <n-card v-if="!items.length" :bordered="false" class="card">
+      <n-empty description="还没有草稿">
+        <template #extra>
+          <n-space>
+            <n-button type="primary" @click="router.push('/new?type=vtuber')">新建虚拟主播</n-button>
+            <n-button @click="router.push('/new?type=group')">新建社团</n-button>
+          </n-space>
+        </template>
+      </n-empty>
+    </n-card>
+
+    <n-card v-for="{ draft, diff } in items" :key="draft.file" :bordered="false" class="card">
+      <template #header>
+        <div class="draft-head">
+          <span class="mono">{{ draft.file }}.json</span>
+          <n-tag v-if="draft.deleting" type="error" size="small" :bordered="false">删除</n-tag>
+          <n-tag v-else-if="!draft.original" type="success" size="small" :bordered="false">新增</n-tag>
+          <n-tag v-else type="warning" size="small" :bordered="false">修改</n-tag>
+        </div>
+      </template>
+      <template #header-extra>
+        <n-space>
+          <n-button size="small" tertiary @click="router.push(`/edit/${encodeURIComponent(draft.file)}`)">继续编辑</n-button>
+          <n-button size="small" tertiary type="error" @click="discard(draft.file)">丢弃</n-button>
+        </n-space>
+      </template>
       <DiffTable :diff="diff" />
-    </div>
+    </n-card>
 
-    <div class="card">
-      <h2>提交</h2>
-      <div class="field">
-        <label>说明（可选，审核员可见）</label>
-        <textarea v-model="note" maxlength="2000" placeholder="例如：补充了 bilibili 直播间账号" />
+    <n-card v-if="items.length" :bordered="false" class="card" title="提交审核">
+      <div class="form">
+        <div class="field">
+          <div class="label">说明（可选）</div>
+          <n-input v-model:value="note" type="textarea" maxlength="2000" placeholder="例如：补充了 bilibili 直播间账号" />
+        </div>
+        <div class="field">
+          <div class="label">联系方式（可选）</div>
+          <n-input v-model:value="contact" maxlength="200" placeholder="邮箱 / 社交账号，方便审核时联系你" />
+        </div>
+        <div class="field">
+          <div class="label">人机验证</div>
+          <Turnstile v-if="metaState.meta" :site-key="metaState.meta.turnstileSiteKey" @token="token = $event" />
+          <div v-else class="muted small">加载中…</div>
+        </div>
       </div>
-      <div class="field">
-        <label>联系方式（可选，方便审核员联系你）</label>
-        <input v-model="contact" maxlength="200" placeholder="邮箱 / 社交账号" />
-      </div>
-      <div class="field">
-        <label>人机验证</label>
-        <Turnstile v-if="metaState.meta" :site-key="metaState.meta.turnstileSiteKey" @token="token = $event" />
-        <p v-else class="muted small">正在加载验证组件…</p>
-      </div>
-      <button class="btn primary" :disabled="submitting" @click="submit">
-        <span v-if="submitting" class="spinner"></span>
-        {{ submitting ? '提交中…' : `提交 ${items.length} 个文件` }}
-      </button>
-    </div>
+      <n-space justify="end">
+        <n-button type="primary" size="large" :loading="submitting" @click="submit">
+          提交 {{ items.length }} 项修改
+        </n-button>
+      </n-space>
+    </n-card>
   </template>
 </template>
+
+<style scoped>
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+.head h1 {
+  font-size: 22px;
+  margin: 0;
+}
+
+.card {
+  border-radius: 12px;
+  margin-bottom: 16px;
+}
+
+.draft-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.code-wrap {
+  text-align: center;
+}
+
+.code {
+  font-size: 28px;
+  letter-spacing: 0.14em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  margin: 6px 0 16px;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.label {
+  font-size: 13px;
+  opacity: 0.6;
+  margin-bottom: 6px;
+}
+
+.error-text {
+  color: #d03050;
+  white-space: pre-wrap;
+}
+
+.issue {
+  font-size: 13px;
+  opacity: 0.75;
+  margin-top: 6px;
+}
+</style>

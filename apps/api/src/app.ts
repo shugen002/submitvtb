@@ -10,14 +10,47 @@ import reviewRoutes from './routes/review'
 import adminRoutes from './routes/admin'
 
 function allowedOrigins(env: AppEnv['Bindings']): string[] {
-  return [
-    env.PUBLIC_ORIGIN,
-    'http://localhost:5173',
-    'http://127.0.0.1:5173',
-    'http://localhost:8788',
-  ]
-    .filter(Boolean)
-    .map((origin) => origin.replace(/\/$/, ''))
+  const origins = [env.PUBLIC_ORIGIN]
+
+  // Local development only: the Vite dev server proxies /api, which rewrites
+  // the Origin header to the upstream (127.0.0.1:8787).
+  try {
+    const host = new URL(env.PUBLIC_ORIGIN).hostname
+    if (host === 'localhost' || host === '127.0.0.1') {
+      origins.push(
+        'http://localhost:5173',
+        'http://127.0.0.1:5173',
+        'http://localhost:8787',
+        'http://127.0.0.1:8787',
+      )
+    }
+  } catch {
+    // ignore malformed PUBLIC_ORIGIN
+  }
+
+  return [...new Set(origins.filter(Boolean).map((origin) => origin.replace(/\/$/, '')))]
+}
+
+function isLocalhost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1'
+}
+
+function isAllowedOrigin(env: AppEnv['Bindings'], request: Request, origin: string): boolean {
+  if (allowedOrigins(env).includes(origin)) return true
+
+  try {
+    const parsed = new URL(origin)
+    // Same-origin as seen by the Worker (works in dev where wrangler rewrites
+    // the host to the route pattern, and in prod where Pages and /api share a host).
+    if (parsed.host === new URL(request.url).host) return true
+
+    // Local dev fallback (Vite proxy).
+    if (isLocalhost(new URL(env.PUBLIC_ORIGIN).hostname) && isLocalhost(parsed.hostname)) return true
+  } catch {
+    return false
+  }
+
+  return false
 }
 
 export function createApp() {
@@ -40,11 +73,13 @@ export function createApp() {
 
   // Cookie-authenticated writes must come from our own origin. Browsers send
   // Origin on every cross-site POST; curl does not, and has no cookie.
+  // `wrangler dev` rewrites the request host to the configured route, so the
+  // same-origin check compares hosts rather than the exact PUBLIC_ORIGIN.
   app.use('/api/*', async (c, next) => {
     if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && c.req.method !== 'OPTIONS') {
       const origin = c.req.header('origin')
-      if (origin && !allowedOrigins(c.env).includes(origin)) {
-        throw new ApiError(403, 'bad_origin', '来源不被允许 / origin not allowed')
+      if (origin && !isAllowedOrigin(c.env, c.req.raw, origin)) {
+        throw new ApiError(403, 'bad_origin', `来源不被允许 / origin not allowed: ${origin}`)
       }
     }
     await next()

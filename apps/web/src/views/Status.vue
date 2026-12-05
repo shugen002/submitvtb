@@ -1,9 +1,20 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { h, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import {
+  NButton,
+  NCard,
+  NDataTable,
+  NDescriptions,
+  NDescriptionsItem,
+  NInput,
+  NSpace,
+  NTag,
+  type DataTableColumns,
+} from 'naive-ui'
 import { api } from '../api'
 import type { SubmissionStatus } from '../types'
-import { formatTime, shortSha, changeResultLabels } from '../format'
+import { changeResultLabels, formatTime, submissionStatusLabels } from '../format'
 
 const route = useRoute()
 const router = useRouter()
@@ -13,11 +24,30 @@ const data = ref<SubmissionStatus | null>(null)
 const error = ref<string | null>(null)
 const loading = ref(false)
 
-const statusLabels: Record<SubmissionStatus['status'], string> = {
-  pending: '待审核',
-  approved: '已通过',
-  rejected: '已驳回',
+const statusType: Record<string, 'default' | 'success' | 'error' | 'warning'> = {
+  pending: 'warning',
+  approved: 'success',
+  rejected: 'error',
 }
+
+const columns: DataTableColumns<SubmissionStatus['changes'][number]> = [
+  { title: '资料', key: 'file', render: (row) => `${row.file}.json` },
+  { title: '操作', key: 'action', render: (row) => (row.action === 'put' ? '写入' : '删除') },
+  {
+    title: '结果',
+    key: 'result',
+    render: (row) =>
+      h(
+        NTag,
+        {
+          size: 'small',
+          bordered: false,
+          type: row.result === 'applied' ? 'success' : row.result === 'skipped' ? 'default' : 'warning',
+        },
+        { default: () => changeResultLabels[row.result] ?? row.result },
+      ),
+  },
+]
 
 async function check() {
   error.value = null
@@ -44,62 +74,65 @@ onMounted(() => {
 </script>
 
 <template>
-  <h1>查询提交状态</h1>
-
-  <div class="card">
-    <div class="row">
-      <input v-model="code" class="mono" placeholder="ABCD-EFGH" style="max-width: 240px" @keyup.enter="check" />
-      <button class="btn primary" :disabled="loading" @click="check">{{ loading ? '查询中…' : '查询' }}</button>
-    </div>
+  <div class="head">
+    <h1>查询进度</h1>
   </div>
 
-  <div v-if="error" class="error">{{ error }}</div>
+  <n-card :bordered="false" class="card">
+    <n-space>
+      <n-input
+        v-model:value="code"
+        placeholder="ABCD-EFGH"
+        class="mono"
+        style="width: 220px"
+        @keyup.enter="check"
+      />
+      <n-button type="primary" :loading="loading" @click="check">查询</n-button>
+    </n-space>
+    <div v-if="error" class="error-text">{{ error }}</div>
+  </n-card>
 
-  <div v-if="data" class="card">
-    <div class="row between">
-      <h2 style="margin: 0">提交记录</h2>
-      <span class="badge" :class="data.status">{{ statusLabels[data.status] }}</span>
-    </div>
+  <n-card v-if="data" :bordered="false" class="card" title="提交记录">
+    <n-descriptions :column="2" label-placement="left" bordered size="small">
+      <n-descriptions-item label="状态">
+        <n-tag :type="statusType[data.status]" size="small" :bordered="false">
+          {{ submissionStatusLabels[data.status] ?? data.status }}
+        </n-tag>
+      </n-descriptions-item>
+      <n-descriptions-item label="提交时间">{{ formatTime(data.createdAt) }}</n-descriptions-item>
+      <n-descriptions-item label="说明" :span="2">{{ data.note || '—' }}</n-descriptions-item>
+      <n-descriptions-item v-if="data.decidedAt" label="处理时间">{{ formatTime(data.decidedAt) }}</n-descriptions-item>
+      <n-descriptions-item v-if="data.decisionNote" label="审核意见">{{ data.decisionNote }}</n-descriptions-item>
+    </n-descriptions>
 
-    <dl class="kv" style="margin-top: 14px">
-      <dt>提交时间</dt>
-      <dd>{{ formatTime(data.createdAt) }}</dd>
-      <dt>说明</dt>
-      <dd>{{ data.note || '—' }}</dd>
-      <template v-if="data.decidedAt">
-        <dt>处理时间</dt>
-        <dd>{{ formatTime(data.decidedAt) }}</dd>
-      </template>
-      <template v-if="data.decisionNote">
-        <dt>审核意见</dt>
-        <dd>{{ data.decisionNote }}</dd>
-      </template>
-      <template v-if="data.commitSha">
-        <dt>提交</dt>
-        <dd class="mono">{{ shortSha(data.commitSha) }}</dd>
-      </template>
-    </dl>
-
-    <h3 style="margin-top: 18px">文件</h3>
-    <table>
-      <thead>
-        <tr>
-          <th>文件</th>
-          <th>操作</th>
-          <th>结果</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="change in data.changes" :key="change.file">
-          <td class="mono">{{ change.file }}.json</td>
-          <td>{{ change.action === 'put' ? '写入' : '删除' }}</td>
-          <td>
-            <span class="badge" :class="{ applied: change.result === 'applied', skipped: change.result === 'skipped' }">
-              {{ changeResultLabels[change.result] ?? change.result }}
-            </span>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
+    <div class="section-title">涉及的资料</div>
+    <n-data-table :columns="columns" :data="data.changes" :bordered="false" :single-line="false" :pagination="false" size="small" />
+  </n-card>
 </template>
+
+<style scoped>
+.head {
+  margin-bottom: 18px;
+}
+
+.head h1 {
+  font-size: 22px;
+  margin: 0;
+}
+
+.card {
+  border-radius: 12px;
+  margin-bottom: 16px;
+}
+
+.error-text {
+  color: #d03050;
+  margin-top: 10px;
+}
+
+.section-title {
+  margin: 20px 0 10px;
+  font-size: 13px;
+  opacity: 0.6;
+}
+</style>

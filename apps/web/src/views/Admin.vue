@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { h, onMounted, ref } from 'vue'
+import {
+  NButton,
+  NCard,
+  NDataTable,
+  NDescriptions,
+  NDescriptionsItem,
+  NTag,
+  type DataTableColumns,
+} from 'naive-ui'
 import { api } from '../api'
 import { session } from '../composables/session'
 import { formatTime } from '../format'
@@ -23,8 +32,35 @@ interface Policy {
 const audit = ref<AuditRow[]>([])
 const policy = ref<Policy | null>(null)
 const error = ref<string | null>(null)
+const loading = ref(false)
+
+const columns: DataTableColumns<AuditRow> = [
+  { title: '时间', key: 'at', width: 170, render: (row) => formatTime(row.at) },
+  { title: '操作者', key: 'actor', width: 140, render: (row) => `@${row.actor}` },
+  {
+    title: '动作',
+    key: 'action',
+    width: 120,
+    render: (row) =>
+      h(NTag, { size: 'small', bordered: false }, { default: () => actionLabel(row.action) }),
+  },
+  { title: '提交', key: 'submissionId', width: 180, render: (row) => row.submissionId ?? '—' },
+  {
+    title: '详情',
+    key: 'detail',
+    ellipsis: { tooltip: true },
+    render: (row) => (row.detail ? JSON.stringify(row.detail) : '—'),
+  },
+]
+
+function actionLabel(action: string): string {
+  if (action === 'approve') return '通过'
+  if (action === 'reject') return '驳回'
+  return action
+}
 
 async function load() {
+  loading.value = true
   error.value = null
   try {
     const [log, pol] = await Promise.all([
@@ -35,6 +71,8 @@ async function load() {
     policy.value = pol
   } catch (caught) {
     error.value = (caught as Error).message
+  } finally {
+    loading.value = false
   }
 }
 
@@ -42,50 +80,50 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="row between">
+  <div class="head">
     <h1>管理</h1>
-    <button class="btn sm" @click="load">刷新</button>
+    <n-button quaternary :loading="loading" @click="load">刷新</n-button>
   </div>
 
-  <div v-if="error" class="error">{{ error }}</div>
+  <div v-if="error" class="error-text">{{ error }}</div>
 
-  <div class="card">
-    <h2>审核权限</h2>
-    <p class="muted small">由 GitHub 在登录时判定，没有本地名单需要维护。</p>
-    <dl class="kv">
-      <dt>组织</dt>
-      <dd>{{ policy?.org ?? '—' }} 的成员</dd>
-      <dt>仓库</dt>
-      <dd>{{ policy?.repo ?? '—' }} 的协作者（read 及以上）</dd>
-      <dt>管理员</dt>
-      <dd>{{ policy?.adminRule ?? '—' }}</dd>
-      <dt>当前账号</dt>
-      <dd>@{{ session.me?.reviewer?.login }}（{{ session.me?.reviewer?.role }}）</dd>
-    </dl>
-  </div>
+  <n-card :bordered="false" class="card" title="审核权限">
+    <n-descriptions :column="2" label-placement="left" bordered size="small">
+      <n-descriptions-item label="组织">{{ policy?.org ?? '—' }} 的成员</n-descriptions-item>
+      <n-descriptions-item label="仓库">{{ policy?.repo ?? '—' }} 的协作者</n-descriptions-item>
+      <n-descriptions-item label="管理员">{{ policy?.adminRule ?? '—' }}</n-descriptions-item>
+      <n-descriptions-item label="当前账号">
+        @{{ session.me?.reviewer?.login }}（{{ session.me?.reviewer?.role }}）
+      </n-descriptions-item>
+    </n-descriptions>
+    <p class="muted small" style="margin: 12px 0 0">权限由 GitHub 在登录时判定，这里没有名单要维护。</p>
+  </n-card>
 
-  <div class="card">
-    <h2>操作日志</h2>
-    <table>
-      <thead>
-        <tr>
-          <th>时间</th>
-          <th>操作者</th>
-          <th>动作</th>
-          <th>提交</th>
-          <th>详情</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="row in audit" :key="row.id">
-          <td class="muted small">{{ formatTime(row.at) }}</td>
-          <td>@{{ row.actor }}</td>
-          <td>{{ row.action }}</td>
-          <td class="mono small">{{ row.submissionId || '—' }}</td>
-          <td class="muted small mono">{{ row.detail ? JSON.stringify(row.detail) : '—' }}</td>
-        </tr>
-      </tbody>
-    </table>
-    <p v-if="!audit.length" class="muted small">还没有记录。</p>
-  </div>
+  <n-card :bordered="false" class="card" title="操作日志">
+    <n-data-table :columns="columns" :data="audit" :bordered="false" :single-line="false" size="small" :pagination="{ pageSize: 20 }" />
+  </n-card>
 </template>
+
+<style scoped>
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+.head h1 {
+  font-size: 22px;
+  margin: 0;
+}
+
+.card {
+  border-radius: 12px;
+  margin-bottom: 16px;
+}
+
+.error-text {
+  color: #d03050;
+  margin-bottom: 12px;
+}
+</style>

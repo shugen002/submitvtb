@@ -73,7 +73,7 @@ apps/
       github.ts GitHub API 客户端 + 原子提交 + 无 token 时的本地 mock
       dataset.ts 数据集快照（KV 缓存 fs.json）
     migrations/ D1 表结构
-  web/          Vue 3 + Vite + TypeScript（Cloudflare Pages）
+  web/          Vue 3 + Vite + Naive UI + TypeScript（Cloudflare Pages）
     src/views/  Home / Edit / Drafts / Status / Login / Review / ReviewDetail / Admin
 packages/
   vdb/          与原 vdb 兼容的 schema、parse、校验规则、字段级 diff（前后端共用）

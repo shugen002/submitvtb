@@ -1,27 +1,50 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { useRouter } from 'vue-router'
+import {
+  NAlert,
+  NButton,
+  NCard,
+  NCollapse,
+  NCollapseItem,
+  NDescriptions,
+  NDescriptionsItem,
+  NInput,
+  NRadioButton,
+  NRadioGroup,
+  NSpace,
+  NSpin,
+  NTag,
+  useMessage,
+} from 'naive-ui'
 import { ApiError, api } from '../api'
 import type { ReviewDetail } from '../types'
-import { changeResultLabels, formatTime, shortSha, submissionStatusLabels } from '../format'
+import { changeResultLabels, formatTime, submissionStatusLabels } from '../format'
 import DiffTable from '../components/DiffTable.vue'
 
 const props = defineProps<{ id: string }>()
+const router = useRouter()
+const message = useMessage()
 
 const detail = ref<ReviewDetail | null>(null)
 const loading = ref(false)
 const error = ref<string | null>(null)
-const message = ref<string | null>(null)
+const busy = ref(false)
 
 const approveNote = ref('')
 const rejectNote = ref('')
 const resolutions = ref<Record<string, 'overwrite' | 'skip'>>({})
-const busy = ref(false)
 
 const conflicts = computed(() => detail.value?.changes.filter((change) => change.conflict) ?? [])
 const allResolved = computed(() => conflicts.value.every((change) => !!resolutions.value[change.file]))
 const errors = computed(() => (detail.value?.issues ?? []).filter((issue) => issue.severity === 'error'))
 const warnings = computed(() => (detail.value?.issues ?? []).filter((issue) => issue.severity === 'warning'))
+
+const statusType: Record<string, 'warning' | 'success' | 'error'> = {
+  pending: 'warning',
+  approved: 'success',
+  rejected: 'error',
+}
 
 async function load() {
   loading.value = true
@@ -42,25 +65,18 @@ async function approve() {
   if (!detail.value) return
   busy.value = true
   error.value = null
-  message.value = null
-
   try {
-    const result = await api<{ commitSha: string | null; applied: string[]; skipped: { file: string }[] }>(
+    const result = await api<{ applied: string[]; skipped: { file: string }[] }>(
       `/review/submissions/${props.id}/approve`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ resolution: resolutions.value, note: approveNote.value || undefined }),
-      },
+      { method: 'POST', body: JSON.stringify({ resolution: resolutions.value, note: approveNote.value || undefined }) },
     )
-    message.value = `已批准并提交：${result.applied.length} 个文件${
-      result.commitSha ? `，commit ${shortSha(result.commitSha)}` : ''
-    }${result.skipped.length ? `，跳过 ${result.skipped.length} 个` : ''}`
+    message.success(`已通过：${result.applied.length} 项修改上线${result.skipped.length ? `，跳过 ${result.skipped.length} 项` : ''}`)
     await load()
   } catch (caught) {
     if (caught instanceof ApiError && caught.code === 'conflict') {
-      error.value = `${caught.message}，请为冲突文件选择处理方式后重试。`
+      message.error('有资料在你审核前被改过，请先选择处理方式')
     } else {
-      error.value = (caught as Error).message
+      message.error((caught as Error).message)
     }
   } finally {
     busy.value = false
@@ -71,17 +87,15 @@ async function reject() {
   if (!detail.value) return
   busy.value = true
   error.value = null
-  message.value = null
-
   try {
     await api(`/review/submissions/${props.id}/reject`, {
       method: 'POST',
       body: JSON.stringify({ note: rejectNote.value }),
     })
-    message.value = '已驳回。'
+    message.success('已驳回')
     await load()
   } catch (caught) {
-    error.value = (caught as Error).message
+    message.error((caught as Error).message)
   } finally {
     busy.value = false
   }
@@ -92,111 +106,145 @@ watch(() => props.id, load)
 </script>
 
 <template>
-  <div class="row between">
-    <h1>审核提交</h1>
-    <RouterLink class="btn ghost" to="/review">返回列表</RouterLink>
+  <div class="head">
+    <h1>审核</h1>
+    <n-button quaternary @click="router.push('/review')">返回列表</n-button>
   </div>
 
-  <div v-if="error" class="error">{{ error }}</div>
-  <div v-if="message" class="notice">{{ message }}</div>
-  <div v-if="loading && !detail" class="muted"><span class="spinner"></span> 加载中…</div>
-
-  <template v-if="detail">
-    <div class="card">
-      <div class="row between">
-        <div>
-          <span class="mono" style="font-size: 17px">{{ detail.submission.codeHint }}-****</span>
-          <span class="badge" :class="detail.submission.status">
-            {{ submissionStatusLabels[detail.submission.status] ?? detail.submission.status }}
-          </span>
-        </div>
-        <span class="muted small">{{ formatTime(detail.submission.createdAt) }}</span>
-      </div>
-
-      <dl class="kv" style="margin-top: 12px">
-        <dt>说明</dt>
-        <dd>{{ detail.submission.note || '—' }}</dd>
-        <dt>联系方式</dt>
-        <dd>{{ detail.submission.contact || '—' }}</dd>
-        <template v-if="detail.submission.decidedAt">
-          <dt>处理</dt>
-          <dd>
+  <div v-if="error" class="error-text">{{ error }}</div>
+  <n-spin :show="loading && !detail">
+    <template v-if="detail">
+      <n-card :bordered="false" class="card">
+        <n-descriptions :column="3" label-placement="left" bordered size="small">
+          <n-descriptions-item label="编号">
+            <span class="mono">{{ detail.submission.codeHint }}-****</span>
+          </n-descriptions-item>
+          <n-descriptions-item label="状态">
+            <n-tag :type="statusType[detail.submission.status]" size="small" :bordered="false">
+              {{ submissionStatusLabels[detail.submission.status] }}
+            </n-tag>
+          </n-descriptions-item>
+          <n-descriptions-item label="提交时间">{{ formatTime(detail.submission.createdAt) }}</n-descriptions-item>
+          <n-descriptions-item label="说明" :span="3">{{ detail.submission.note || '—' }}</n-descriptions-item>
+          <n-descriptions-item label="联系方式" :span="3">{{ detail.submission.contact || '—' }}</n-descriptions-item>
+          <n-descriptions-item v-if="detail.submission.decidedBy" label="处理人" :span="3">
             @{{ detail.submission.decidedBy }} · {{ formatTime(detail.submission.decidedAt) }}
             <template v-if="detail.submission.decisionNote"> · {{ detail.submission.decisionNote }}</template>
-          </dd>
+          </n-descriptions-item>
+        </n-descriptions>
+      </n-card>
+
+      <n-alert v-if="errors.length" type="error" :bordered="false" class="card" title="这些资料无法通过校验">
+        <div v-for="(issue, index) in errors" :key="index" class="issue">· {{ issue.message }}</div>
+      </n-alert>
+
+      <n-collapse v-if="warnings.length" :bordered="false" class="card">
+        <n-collapse-item :title="`${warnings.length} 条提醒`" name="warn">
+          <div v-for="(issue, index) in warnings" :key="index" class="issue muted">· {{ issue.message }}</div>
+        </n-collapse-item>
+      </n-collapse>
+
+      <n-card v-for="change in detail.changes" :key="change.file" :bordered="false" class="card">
+        <template #header>
+          <n-space align="center">
+            <span class="mono">{{ change.file }}.json</span>
+            <n-tag size="small" :bordered="false" :type="change.action === 'delete' ? 'error' : 'warning'">
+              {{ change.action === 'delete' ? '删除' : '写入' }}
+            </n-tag>
+            <n-tag v-if="change.conflict" size="small" :bordered="false" type="error">提交后已被修改</n-tag>
+            <n-tag v-if="change.result !== 'pending'" size="small" :bordered="false">
+              {{ changeResultLabels[change.result] ?? change.result }}
+            </n-tag>
+          </n-space>
         </template>
-        <template v-if="detail.submission.commitSha">
-          <dt>commit</dt>
-          <dd class="mono">{{ shortSha(detail.submission.commitSha) }}</dd>
-        </template>
-      </dl>
-    </div>
 
-    <div v-if="errors.length" class="card tight" style="border-color: var(--danger)">
-      <h3 class="error" style="padding: 0; border: 0; background: none">校验错误（会阻止批准）</h3>
-      <ul class="small">
-        <li v-for="(issue, index) in errors" :key="index">{{ issue.message }}</li>
-      </ul>
-    </div>
-
-    <div v-if="warnings.length" class="card tight">
-      <h3>警告</h3>
-      <ul class="small muted">
-        <li v-for="(issue, index) in warnings" :key="index">{{ issue.message }}</li>
-      </ul>
-    </div>
-
-    <div v-for="change in detail.changes" :key="change.file" class="card">
-      <div class="row between">
-        <div class="row" style="gap: 8px">
-          <strong class="mono">{{ change.file }}.json</strong>
-          <span class="badge" :class="change.action === 'delete' ? 'removed' : 'changed'">
-            {{ change.action === 'delete' ? '删除' : '写入' }}
-          </span>
-          <span v-if="change.conflict" class="badge danger">提交后已被修改</span>
-          <span v-if="change.result !== 'pending'" class="badge">{{ changeResultLabels[change.result] ?? change.result }}</span>
+        <div v-if="change.conflict" class="conflict">
+          <div class="conflict-title">这项资料在提交之后被改过，选择保留哪一版：</div>
+          <n-radio-group v-model:value="resolutions[change.file]">
+            <n-radio-button value="skip">保留线上版本</n-radio-button>
+            <n-radio-button value="overwrite">使用本次提交</n-radio-button>
+          </n-radio-group>
         </div>
-      </div>
 
-      <div v-if="change.conflict" class="warnbox" style="margin-top: 10px">
-        这个文件在提交之后已经被别人改过。请选择处理方式：
-        <div class="row" style="margin-top: 6px">
-          <label class="row" style="margin: 0; color: var(--text)">
-            <input v-model="resolutions[change.file]" type="radio" value="skip" style="width: auto" />
-            跳过（保留仓库当前版本）
-          </label>
-          <label class="row" style="margin: 0; color: var(--text)">
-            <input v-model="resolutions[change.file]" type="radio" value="overwrite" style="width: auto" />
-            覆盖（以本次提交为准）
-          </label>
-        </div>
-      </div>
+        <DiffTable :diff="change.diff" />
+      </n-card>
 
-      <DiffTable :diff="change.diff" style="margin-top: 10px" />
-    </div>
+      <div v-if="detail.submission.status === 'pending'" class="actions">
+        <n-card :bordered="false" class="card">
+          <template #header>通过</template>
+          <p class="muted small">通过后立刻上线，提交者可以用查询码看到结果。</p>
+          <div v-if="conflicts.length && !allResolved" class="muted small warn">还有冲突项未选择处理方式。</div>
+          <n-input v-model:value="approveNote" placeholder="备注（可选）" style="margin: 12px 0" />
+          <n-button type="primary" :disabled="busy || !detail.canApprove || !allResolved" @click="approve">
+            通过并上线（{{ detail.changes.length }} 项）
+          </n-button>
+        </n-card>
 
-    <div v-if="detail.submission.status === 'pending'" class="grid two">
-      <div class="card">
-        <h2>批准</h2>
-        <p class="muted small">批准后会以服务端身份把改动提交到 git，触发仓库原有的 Actions 重新生成 JSON。</p>
-        <div v-if="conflicts.length && !allResolved" class="warnbox small">还有冲突文件未选择处理方式。</div>
-        <div class="field">
-          <label>备注（可选）</label>
-          <input v-model="approveNote" maxlength="200" />
-        </div>
-        <button class="btn primary" :disabled="busy || !detail.canApprove || !allResolved" @click="approve">
-          批准并提交（{{ detail.changes.length }} 个文件）
-        </button>
+        <n-card :bordered="false" class="card">
+          <template #header>驳回</template>
+          <p class="muted small">理由会展示给提交者。</p>
+          <n-input
+            v-model:value="rejectNote"
+            type="textarea"
+            placeholder="例如：信息不足，请补充 bilibili 账号"
+            style="margin: 12px 0"
+          />
+          <n-button type="error" secondary :disabled="busy || rejectNote.trim().length < 3" @click="reject">
+            驳回
+          </n-button>
+        </n-card>
       </div>
-
-      <div class="card">
-        <h2>驳回</h2>
-        <div class="field">
-          <label>理由（必填，会展示给提交者）</label>
-          <textarea v-model="rejectNote" maxlength="1000" />
-        </div>
-        <button class="btn danger" :disabled="busy || rejectNote.trim().length < 3" @click="reject">驳回</button>
-      </div>
-    </div>
-  </template>
+    </template>
+  </n-spin>
 </template>
+
+<style scoped>
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+.head h1 {
+  font-size: 22px;
+  margin: 0;
+}
+
+.card {
+  border-radius: 12px;
+  margin-bottom: 16px;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+.issue {
+  font-size: 13px;
+}
+
+.conflict {
+  margin-bottom: 14px;
+  padding: 12px;
+  border-radius: 8px;
+  background: rgba(208, 48, 80, 0.08);
+}
+
+.conflict-title {
+  font-size: 13px;
+  margin-bottom: 8px;
+  opacity: 0.8;
+}
+
+.warn {
+  margin-bottom: 8px;
+}
+
+.error-text {
+  color: #d03050;
+  margin-bottom: 12px;
+}
+</style>
