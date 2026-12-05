@@ -38,7 +38,7 @@ const policy = computed(() => session.me?.policy)
       <strong>{{ policy?.repo ?? 'dd-center/vdb' }}</strong> 的仓库协作者，都可以登录审核。
     </p>
     <p class="muted small">
-      登录只用于确认你是谁。审核操作都在本站完成，通过后自动发布，不需要你懂 git 或开 PR。
+      登录只用于确认你是谁。审核操作都在本站完成，通过后自动发布，不需要额外操作。
     </p>
 
     <n-space style="margin-top: 20px">

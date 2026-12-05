@@ -69,11 +69,7 @@ function open(file: string) {
   </section>
 
   <n-card :bordered="false" class="panel">
-    <n-input v-model:value="query" placeholder="搜索名字、文件名、平台账号…" clearable>
-      <template #prefix>
-        <span class="muted" style="font-size: 13px">搜索</span>
-      </template>
-    </n-input>
+    <n-input v-model:value="query" placeholder="搜索名字、文件名、平台账号…" clearable />
 
     <div class="list-head">
       <span class="muted small" v-if="data">共 {{ data.total.toLocaleString() }} 条</span>
