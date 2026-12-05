@@ -201,6 +201,9 @@ routes.post('/submissions', async (c) => {
     if (!dataset.files[file]) {
       throw new ApiError(400, 'not_found', `条目不存在，无法删除 / no such entry: ${file}`)
     }
+    if (!note || note.trim().length < 5) {
+      throw new ApiError(400, 'note_required', '移除资料必须填写说明（至少 5 个字）/ a note is required when removing')
+    }
     change = { file, action: 'delete' }
   } else {
     if (!isPlainObject(raw.content)) {

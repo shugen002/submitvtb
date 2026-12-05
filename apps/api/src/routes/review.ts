@@ -11,6 +11,7 @@ import {
 import type { AppEnv } from '../env'
 import { loadDataset, patchDatasetCache } from '../dataset'
 import { commitFiles, GitHubClient } from '../github'
+import { buildCommitMessage, type CommitContext } from '../commit-message'
 import { appendAudit } from '../auth'
 import { ApiError, readJson } from '../util'
 
@@ -273,12 +274,34 @@ routes.post('/submissions/:id/approve', async (c) => {
 
   let commitSha: string | null = null
   if (accepted.length) {
+    const entries: CommitContext[] = accepted.map((change) => {
+      const index = changes.findIndex((row) => row.file === change.file)
+      const currentText = index >= 0 ? currents[index]?.text : undefined
+
+      let before: VtbFile | undefined
+      if (change.action === 'delete' && currentText) {
+        try {
+          before = JSON.parse(currentText) as VtbFile
+        } catch {
+          before = undefined
+        }
+      }
+
+      return {
+        file: change.file,
+        action: change.action,
+        existed: !!dataset.files[change.file],
+        before,
+        after: change.content,
+      }
+    })
+
     const files = accepted.map((change) => ({
       path: vtbPath(change.file),
       content: change.action === 'delete' ? null : `${JSON.stringify(change.content, null, 2)}\n`,
     }))
 
-    const message = buildCommitMessage(reviewer.login, submission.case_no, accepted, body.note)
+    const message = buildCommitMessage(reviewer.login, submission.case_no, entries, body.note)
     const result = await commitFiles(c.env, files, message)
     commitSha = 'commit' in result ? result.commit : null
   }
@@ -372,27 +395,5 @@ routes.post('/submissions/:id/reject', async (c) => {
   await appendAudit(c.env, reviewer.login, 'reject', id, { reasons, note: note || undefined })
   return c.json({ ok: true })
 })
-
-function buildCommitMessage(
-  reviewer: string,
-  caseNo: string,
-  changes: FileChange[],
-  note?: string,
-): string {
-  const files = changes.map((change) => `${change.file}.json (${change.action})`)
-  const shown = files.slice(0, 8).join(', ')
-  const more = files.length > 8 ? ` 等 ${files.length} 个文件` : ''
-
-  return [
-    `chore(vdb): apply ${caseNo}`,
-    '',
-    `files: ${shown}${more}`,
-    note ? `note: ${note}` : null,
-    `reviewer: @${reviewer}`,
-    'via: submit-vdb review console',
-  ]
-    .filter((line) => line !== null)
-    .join('\n')
-}
 
 export default routes

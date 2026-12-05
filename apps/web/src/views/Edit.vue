@@ -58,6 +58,7 @@ const submitted = ref<SubmissionResult | null>(null)
 const conflicts = ref<AccountConflict[]>([])
 const extraNote = ref('')
 const retryChange = ref<unknown | null>(null)
+const noteRef = ref<{ focus: () => void } | null>(null)
 
 const missingAccount = computed(
   () => type.value === 'vtuber' && !accounts.value.some((account) => account.id.trim()),
@@ -294,9 +295,18 @@ async function submit() {
 
 function removeEntry() {
   if (!props.file) return
+
+  const reason = note.value.trim()
+  if (reason.length < 5) {
+    error.value = '移除资料必须在「说明」里写清原因（至少 5 个字），审核员会看到。'
+    noteRef.value?.focus()
+    return
+  }
+
+  error.value = null
   dialog.warning({
     title: '移除这条资料',
-    content: '提交后由审核确认，通过后才会从线上移除。',
+    content: `说明：${reason}\n提交后由审核确认，通过后才会从线上移除。`,
     positiveText: '提交移除',
     negativeText: '取消',
     onPositiveClick: async () => {
@@ -448,8 +458,17 @@ watch(() => props.file, load)
 
       <n-card :bordered="false" class="card" title="提交">
         <n-form label-placement="top" :show-require-mark="false">
-          <n-form-item label="说明（可选）">
-            <n-input v-model:value="note" type="textarea" maxlength="2000" placeholder="例如：补充了 bilibili 直播间账号" />
+          <n-form-item label="说明">
+            <n-input
+              ref="noteRef"
+              v-model:value="note"
+              type="textarea"
+              maxlength="2000"
+              placeholder="移除资料时必填，例如：该账号已注销"
+            />
+            <template #feedback>
+              <span class="muted small">移除资料时必填（至少 5 个字）；新增或修改时可留空。</span>
+            </template>
           </n-form-item>
           <n-form-item label="联系方式（可选）">
             <n-input v-model:value="contact" maxlength="200" placeholder="邮箱 / 社交账号，方便审核时联系你" />
