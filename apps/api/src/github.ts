@@ -250,7 +250,8 @@ export async function githubStatus(env: Env): Promise<GitHubStatus> {
     })
     const data = response.ok ? ((await response.json()) as GitHubUser) : null
     const result: GitHubStatus = { configured: true, ok: response.ok, login: data?.login, status: response.status }
-    await env.CACHE.put('diag:github', JSON.stringify(result), { expirationTtl: 300 })
+    // Cache failures briefly so a freshly fixed token shows up quickly.
+    await env.CACHE.put('diag:github', JSON.stringify(result), { expirationTtl: result.ok ? 300 : 60 })
     return result
   } catch {
     return { configured: true, ok: false, status: 0 }
