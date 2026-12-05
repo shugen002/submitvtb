@@ -438,7 +438,11 @@ watch(() => props.file, load)
           <n-button dashed size="small" @click="accounts.push({ platform: 'bilibili', id: '' })">
             添加账号
           </n-button>
-          <div class="muted small">虚拟主播至少要有一个账号；Bilibili 的 UID 只能是数字。</div>
+          <div class="muted small">
+            <template v-if="type === 'group'">社团可以不填账号；</template>
+            <template v-else>虚拟主播至少要有一个账号；</template>
+            Bilibili 的 UID 只能是数字。
+          </div>
         </div>
       </n-card>
 
