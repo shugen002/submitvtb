@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, h, onMounted } from 'vue'
+import { computed, onMounted } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import {
   darkTheme,
   lightTheme,
-  NBadge,
   NButton,
   NConfigProvider,
   NDialogProvider,
@@ -19,12 +18,9 @@ import {
 import { loadMeta, metaState } from './composables/meta'
 import { loadMe, logout, session } from './composables/session'
 import { isDark, setThemeMode, useTheme, type ThemeMode } from './composables/theme'
-import { useDrafts } from './stores/drafts'
 
 const route = useRoute()
 const router = useRouter()
-const drafts = useDrafts()
-const draftCount = drafts.count
 const reviewer = computed(() => session.me?.reviewer ?? null)
 const { mode } = useTheme()
 
@@ -111,16 +107,6 @@ const activeKey = computed(() => {
 const menuOptions = computed<MenuOption[]>(() => [
   { label: '首页', key: 'home' },
   { label: '新建', key: 'create' },
-  {
-    label: () =>
-      h('span', { class: 'menu-label' }, [
-        '草稿',
-        draftCount.value
-          ? h(NBadge, { value: draftCount.value, type: 'info', offset: [10, -6], max: 99 })
-          : null,
-      ]),
-    key: 'drafts',
-  },
   { label: '查询进度', key: 'status' },
   ...(reviewer.value ? [{ label: '审核台', key: 'review' }] : []),
   ...(reviewer.value?.role === 'admin' ? [{ label: '管理', key: 'admin' }] : []),
@@ -129,7 +115,6 @@ const menuOptions = computed<MenuOption[]>(() => [
 const destinations: Record<string, string> = {
   home: '/',
   create: '/new?type=vtuber',
-  drafts: '/drafts',
   status: '/status',
   review: '/review',
   admin: '/admin',
@@ -149,7 +134,7 @@ async function onAccountSelect(key: string) {
 }
 
 onMounted(async () => {
-  await Promise.all([loadMeta(), loadMe(), drafts.ensureLoaded()])
+  await Promise.all([loadMeta(), loadMe()])
 })
 </script>
 

@@ -39,6 +39,22 @@ export function randomId(bytes = 12): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
+const CASE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+/** Human-readable case number, e.g. `C-261206-4F2A` (Asia/Shanghai date). */
+export function caseNumber(at: Date = new Date()): string {
+  const shifted = new Date(at.getTime() + 8 * 3600 * 1000)
+  const yy = String(shifted.getUTCFullYear()).slice(2)
+  const mm = String(shifted.getUTCMonth() + 1).padStart(2, '0')
+  const dd = String(shifted.getUTCDate()).padStart(2, '0')
+
+  const bytes = crypto.getRandomValues(new Uint8Array(4))
+  let suffix = ''
+  for (const byte of bytes) suffix += CASE_ALPHABET[byte % CASE_ALPHABET.length]
+
+  return `C-${yy}${mm}${dd}-${suffix}`
+}
+
 export function clientIp(request: Request): string {
   return request.headers.get('cf-connecting-ip') ?? request.headers.get('x-forwarded-for') ?? 'unknown'
 }

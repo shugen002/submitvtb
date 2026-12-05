@@ -19,8 +19,18 @@ export function relativeTime(ts: number): string {
 
 export const submissionStatusLabels: Record<string, string> = {
   pending: '待审核',
+  observed: '观察中',
   approved: '已通过',
   rejected: '已驳回',
+}
+
+export const caseStatusLabels = submissionStatusLabels
+
+export const caseStatusTypes: Record<string, 'default' | 'info' | 'success' | 'error' | 'warning'> = {
+  pending: 'warning',
+  observed: 'info',
+  approved: 'success',
+  rejected: 'error',
 }
 
 export const changeResultLabels: Record<string, string> = {

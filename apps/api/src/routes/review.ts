@@ -16,16 +16,19 @@ import { ApiError, readJson } from '../util'
 
 const routes = new Hono<AppEnv>()
 
+type Status = 'pending' | 'observed' | 'approved' | 'rejected'
+
 interface SubmissionRow {
   id: string
-  code_hint: string
+  case_no: string
   note: string | null
   contact: string | null
-  status: 'pending' | 'approved' | 'rejected'
+  status: Status
   created_at: number
   decided_at: number | null
   decided_by: string | null
   decision_note: string | null
+  decision_reasons: string | null
   commit_sha: string | null
   change_count?: number
 }
@@ -40,6 +43,14 @@ interface ChangeRow {
   result: 'pending' | 'applied' | 'skipped' | 'conflict'
 }
 
+interface ReasonRow {
+  id: number
+  kind: 'observe' | 'reject'
+  label: string
+  sort: number
+  active: number
+}
+
 routes.use('*', async (c, next) => {
   if (!c.get('reviewer')) throw new ApiError(401, 'unauthorized', '请先登录 / login required')
   await next()
@@ -48,7 +59,7 @@ routes.use('*', async (c, next) => {
 function toSummary(row: SubmissionRow) {
   return {
     id: row.id,
-    codeHint: row.code_hint,
+    caseNo: row.case_no,
     note: row.note,
     contact: row.contact,
     status: row.status,
@@ -56,6 +67,7 @@ function toSummary(row: SubmissionRow) {
     decidedAt: row.decided_at,
     decidedBy: row.decided_by,
     decisionNote: row.decision_note,
+    decisionReasons: row.decision_reasons ? (JSON.parse(row.decision_reasons) as string[]) : [],
     commitSha: row.commit_sha,
     changeCount: row.change_count ?? 0,
   }
@@ -63,7 +75,8 @@ function toSummary(row: SubmissionRow) {
 
 async function getSubmission(env: AppEnv['Bindings'], id: string): Promise<SubmissionRow | null> {
   return env.DB.prepare(
-    `SELECT id, code_hint, note, contact, status, created_at, decided_at, decided_by, decision_note, commit_sha,
+    `SELECT id, case_no, note, contact, status, created_at, decided_at, decided_by, decision_note,
+            decision_reasons, commit_sha,
             (SELECT COUNT(*) FROM changes c WHERE c.submission_id = submissions.id) AS change_count
        FROM submissions WHERE id = ?`,
   )
@@ -80,9 +93,34 @@ async function getChanges(env: AppEnv['Bindings'], id: string): Promise<ChangeRo
   return result.results
 }
 
+function validateMerged(files: Record<string, VtbFile>, changes: FileChange[]): ValidationIssue[] {
+  const strictFiles = changes.filter((change) => change.action === 'put').map((change) => change.file)
+  return validateFiles(applyChanges(files, changes), { strictFiles })
+}
+
+function readReasons(body: { reasons?: unknown }, max = 10): string[] {
+  if (!Array.isArray(body.reasons)) return []
+  return body.reasons
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, max)
+}
+
+routes.get('/reasons', async (c) => {
+  const rows = await c.env.DB.prepare(
+    'SELECT id, kind, label, sort, active FROM review_reasons WHERE active = 1 ORDER BY kind, sort, id',
+  ).all<ReasonRow>()
+
+  const gather = (kind: ReasonRow['kind']) =>
+    rows.results.filter((row) => row.kind === kind).map((row) => ({ id: row.id, label: row.label }))
+
+  return c.json({ observe: gather('observe'), reject: gather('reject') })
+})
+
 routes.get('/submissions', async (c) => {
   const status = c.req.query('status') ?? 'pending'
-  if (!['pending', 'approved', 'rejected', 'all'].includes(status)) {
+  if (!['pending', 'observed', 'approved', 'rejected', 'all'].includes(status)) {
     throw new ApiError(400, 'invalid_status', '未知状态 / unknown status')
   }
   const page = Math.max(1, Number(c.req.query('page') ?? '1') || 1)
@@ -92,8 +130,8 @@ routes.get('/submissions', async (c) => {
   const bindings: unknown[] = status === 'all' ? [] : [status]
 
   const rows = await c.env.DB.prepare(
-    `SELECT s.id, s.code_hint, s.note, s.contact, s.status, s.created_at, s.decided_at, s.decided_by,
-            s.decision_note, s.commit_sha,
+    `SELECT s.id, s.case_no, s.note, s.contact, s.status, s.created_at, s.decided_at, s.decided_by,
+            s.decision_note, s.decision_reasons, s.commit_sha,
             (SELECT COUNT(*) FROM changes c WHERE c.submission_id = s.id) AS change_count
        FROM submissions s
        ${where}
@@ -125,16 +163,12 @@ routes.get('/submissions/:id', async (c) => {
   const client = new GitHubClient(c.env)
   const currents = await Promise.all(changes.map((change) => client.file(vtbPath(change.file))))
 
-  let issues: ValidationIssue[] = []
-  const pendingChanges: FileChange[] = []
-  for (const change of changes) {
-    if (change.action === 'put' && change.content) {
-      pendingChanges.push({ file: change.file, action: 'put', content: JSON.parse(change.content) as VtbFile })
-    } else if (change.action === 'delete') {
-      pendingChanges.push({ file: change.file, action: 'delete' })
-    }
-  }
-  issues = validateFiles(applyChanges(dataset.files, pendingChanges))
+  const pendingChanges: FileChange[] = changes.map((change) =>
+    change.action === 'put'
+      ? { file: change.file, action: 'put', content: JSON.parse(change.content ?? '{}') as VtbFile }
+      : { file: change.file, action: 'delete' },
+  )
+  const issues = validateMerged(dataset.files, pendingChanges)
 
   return c.json({
     submission: toSummary(submission),
@@ -174,7 +208,9 @@ routes.post('/submissions/:id/approve', async (c) => {
 
   const submission = await getSubmission(c.env, id)
   if (!submission) throw new ApiError(404, 'not_found', '提交不存在 / no such submission')
-  if (submission.status !== 'pending') throw new ApiError(409, 'already_decided', '该提交已被处理 / already decided')
+  if (submission.status !== 'pending' && submission.status !== 'observed') {
+    throw new ApiError(409, 'already_decided', '该提交已被处理 / already decided')
+  }
 
   const changes = await getChanges(c.env, id)
   const dataset = await loadDataset(c.env)
@@ -223,7 +259,7 @@ routes.post('/submissions/:id/approve', async (c) => {
     )
   }
 
-  const issues = validateFiles(applyChanges(dataset.files, accepted))
+  const issues = validateMerged(dataset.files, accepted)
   const errors = issues.filter((issue) => issue.severity === 'error')
   if (errors.length) {
     throw new ApiError(409, 'validation_failed', '合并后的数据未通过校验 / merged dataset failed validation', {
@@ -238,7 +274,7 @@ routes.post('/submissions/:id/approve', async (c) => {
       content: change.action === 'delete' ? null : `${JSON.stringify(change.content, null, 2)}\n`,
     }))
 
-    const message = buildCommitMessage(reviewer.login, `${submission.code_hint}-****`, accepted, body.note)
+    const message = buildCommitMessage(reviewer.login, submission.case_no, accepted, body.note)
     const result = await commitFiles(c.env, files, message)
     commitSha = 'commit' in result ? result.commit : null
   }
@@ -253,8 +289,9 @@ routes.post('/submissions/:id/approve', async (c) => {
       ),
     ),
     c.env.DB.prepare(
-      `UPDATE submissions SET status = 'approved', decided_at = ?, decided_by = ?, decision_note = ?, commit_sha = ?
-        WHERE id = ? AND status = 'pending'`,
+      `UPDATE submissions SET status = 'approved', decided_at = ?, decided_by = ?, decision_note = ?,
+              decision_reasons = NULL, commit_sha = ?
+        WHERE id = ? AND status IN ('pending', 'observed')`,
     ).bind(now, reviewer.login, body.note ?? null, commitSha, id),
   ]
   await c.env.DB.batch(statements)
@@ -269,37 +306,72 @@ routes.post('/submissions/:id/approve', async (c) => {
   return c.json({ ok: true, commitSha, applied: accepted.map((change) => `${change.file}.json`), skipped })
 })
 
+routes.post('/submissions/:id/observe', async (c) => {
+  const reviewer = c.get('reviewer')
+  if (!reviewer) throw new ApiError(401, 'unauthorized', '请先登录 / login required')
+
+  const id = c.req.param('id')
+  const body = await readJson<{ reasons?: unknown; note?: string }>(c.req.raw)
+  const reasons = readReasons(body)
+  const note = (body.note ?? '').trim()
+
+  if (!reasons.length && note.length < 3) {
+    throw new ApiError(400, 'reason_required', '请选择或填写观察原因 / a reason is required')
+  }
+
+  const submission = await getSubmission(c.env, id)
+  if (!submission) throw new ApiError(404, 'not_found', '提交不存在 / no such submission')
+  if (submission.status !== 'pending' && submission.status !== 'observed') {
+    throw new ApiError(409, 'already_decided', '该提交已被处理 / already decided')
+  }
+
+  const now = Date.now()
+  await c.env.DB.prepare(
+    `UPDATE submissions SET status = 'observed', decided_at = ?, decided_by = ?, decision_note = ?, decision_reasons = ?
+      WHERE id = ? AND status IN ('pending', 'observed')`,
+  )
+    .bind(now, reviewer.login, note || null, JSON.stringify(reasons), id)
+    .run()
+
+  await appendAudit(c.env, reviewer.login, 'observe', id, { reasons, note: note || undefined })
+  return c.json({ ok: true })
+})
+
 routes.post('/submissions/:id/reject', async (c) => {
   const reviewer = c.get('reviewer')
   if (!reviewer) throw new ApiError(401, 'unauthorized', '请先登录 / login required')
 
   const id = c.req.param('id')
-  const body = await readJson<{ note?: string }>(c.req.raw)
+  const body = await readJson<{ reasons?: unknown; note?: string }>(c.req.raw)
+  const reasons = readReasons(body)
   const note = (body.note ?? '').trim()
-  if (note.length < 3) throw new ApiError(400, 'note_required', '请填写拒绝理由 / a rejection note is required')
+
+  if (!reasons.length && note.length < 3) {
+    throw new ApiError(400, 'reason_required', '请选择或填写拒绝理由 / a reason is required')
+  }
 
   const submission = await getSubmission(c.env, id)
   if (!submission) throw new ApiError(404, 'not_found', '提交不存在 / no such submission')
-  if (submission.status !== 'pending') throw new ApiError(409, 'already_decided', '该提交已被处理 / already decided')
+  if (submission.status !== 'pending' && submission.status !== 'observed') {
+    throw new ApiError(409, 'already_decided', '该提交已被处理 / already decided')
+  }
 
   const now = Date.now()
   await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE submissions SET status = 'rejected', decided_at = ?, decided_by = ?, decision_note = ? WHERE id = ? AND status = 'pending'").bind(
-      now,
-      reviewer.login,
-      note,
-      id,
-    ),
+    c.env.DB.prepare(
+      `UPDATE submissions SET status = 'rejected', decided_at = ?, decided_by = ?, decision_note = ?, decision_reasons = ?
+        WHERE id = ? AND status IN ('pending', 'observed')`,
+    ).bind(now, reviewer.login, note || null, JSON.stringify(reasons), id),
     c.env.DB.prepare("UPDATE changes SET result = 'skipped' WHERE submission_id = ?").bind(id),
   ])
 
-  await appendAudit(c.env, reviewer.login, 'reject', id, { note })
+  await appendAudit(c.env, reviewer.login, 'reject', id, { reasons, note: note || undefined })
   return c.json({ ok: true })
 })
 
 function buildCommitMessage(
   reviewer: string,
-  code: string,
+  caseNo: string,
   changes: FileChange[],
   note?: string,
 ): string {
@@ -308,7 +380,7 @@ function buildCommitMessage(
   const more = files.length > 8 ? ` 等 ${files.length} 个文件` : ''
 
   return [
-    `chore(vdb): apply submission ${code}`,
+    `chore(vdb): apply ${caseNo}`,
     '',
     `files: ${shown}${more}`,
     note ? `note: ${note}` : null,

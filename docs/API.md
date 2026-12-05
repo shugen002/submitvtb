@@ -106,7 +106,7 @@ Base URL：同域 `/api`（可用 `VITE_API_BASE` 改）。除特别说明外均
 }
 ```
 
-查询码只存 SHA-256，**只返回这一次**。
+编号是公开的（`C-YYMMDD-XXXX`），凭它可以在 `/status` 查进度。
 
 ### `GET /api/submissions/status?code=SSVZ-LGFK`
 

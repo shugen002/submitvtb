@@ -13,22 +13,16 @@ import {
   type DataTableColumns,
 } from 'naive-ui'
 import { api } from '../api'
-import type { SubmissionStatus } from '../types'
-import { changeResultLabels, formatTime, submissionStatusLabels } from '../format'
+import type { CaseStatus, SubmissionStatus } from '../types'
+import { changeResultLabels, caseStatusLabels, caseStatusTypes, formatTime } from '../format'
 
 const route = useRoute()
 const router = useRouter()
 
-const code = ref(String(route.query.code ?? ''))
+const caseNo = ref(String(route.query.case ?? ''))
 const data = ref<SubmissionStatus | null>(null)
 const error = ref<string | null>(null)
 const loading = ref(false)
-
-const statusType: Record<string, 'default' | 'success' | 'error' | 'warning'> = {
-  pending: 'warning',
-  approved: 'success',
-  rejected: 'error',
-}
 
 const columns: DataTableColumns<SubmissionStatus['changes'][number]> = [
   { title: '资料', key: 'file', render: (row) => `${row.file}.json` },
@@ -52,15 +46,16 @@ const columns: DataTableColumns<SubmissionStatus['changes'][number]> = [
 async function check() {
   error.value = null
   data.value = null
-  if (!code.value.trim()) {
-    error.value = '请输入查询码'
+  const value = caseNo.value.trim().toUpperCase()
+  if (!value) {
+    error.value = '请输入编号'
     return
   }
 
   loading.value = true
   try {
-    data.value = await api<SubmissionStatus>(`/submissions/status?code=${encodeURIComponent(code.value.trim())}`)
-    await router.replace({ query: { code: code.value.trim() } })
+    data.value = await api<SubmissionStatus>(`/submissions/status?case=${encodeURIComponent(value)}`)
+    await router.replace({ query: { case: data.value.caseNo } })
   } catch (caught) {
     error.value = (caught as Error).message
   } finally {
@@ -68,8 +63,12 @@ async function check() {
   }
 }
 
+function statusType(status: CaseStatus) {
+  return caseStatusTypes[status] ?? 'default'
+}
+
 onMounted(() => {
-  if (code.value) void check()
+  if (caseNo.value) void check()
 })
 </script>
 
@@ -81,10 +80,10 @@ onMounted(() => {
   <n-card :bordered="false" class="card">
     <n-space>
       <n-input
-        v-model:value="code"
-        placeholder="ABCD-EFGH"
+        v-model:value="caseNo"
+        placeholder="C-261206-4F2A"
         class="mono"
-        style="width: 220px"
+        style="width: 240px"
         @keyup.enter="check"
       />
       <n-button type="primary" :loading="loading" @click="check">查询</n-button>
@@ -92,17 +91,26 @@ onMounted(() => {
     <div v-if="error" class="error-text">{{ error }}</div>
   </n-card>
 
-  <n-card v-if="data" :bordered="false" class="card" title="提交记录">
+  <n-card v-if="data" :bordered="false" class="card" :title="data.caseNo">
     <n-descriptions :column="2" label-placement="left" bordered size="small">
       <n-descriptions-item label="状态">
-        <n-tag :type="statusType[data.status]" size="small" :bordered="false">
-          {{ submissionStatusLabels[data.status] ?? data.status }}
+        <n-tag :type="statusType(data.status)" size="small" :bordered="false">
+          {{ caseStatusLabels[data.status] ?? data.status }}
         </n-tag>
       </n-descriptions-item>
       <n-descriptions-item label="提交时间">{{ formatTime(data.createdAt) }}</n-descriptions-item>
       <n-descriptions-item label="说明" :span="2">{{ data.note || '—' }}</n-descriptions-item>
       <n-descriptions-item v-if="data.decidedAt" label="处理时间">{{ formatTime(data.decidedAt) }}</n-descriptions-item>
-      <n-descriptions-item v-if="data.decisionNote" label="审核意见">{{ data.decisionNote }}</n-descriptions-item>
+      <n-descriptions-item v-if="data.decisionReasons.length" label="审核意见">
+        <n-space>
+          <n-tag v-for="reason in data.decisionReasons" :key="reason" size="small" :bordered="false">
+            {{ reason }}
+          </n-tag>
+        </n-space>
+      </n-descriptions-item>
+      <n-descriptions-item v-if="data.decisionNote" label="补充说明" :span="2">
+        {{ data.decisionNote }}
+      </n-descriptions-item>
     </n-descriptions>
 
     <div class="section-title">涉及的资料</div>

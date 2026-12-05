@@ -123,6 +123,32 @@ describe('validateFiles', () => {
     files['成员'].accounts = { bilibili: { id: 123 as unknown as string } }
     expect(validateFiles(files).some((i) => i.code === 'id')).toBe(true)
   })
+
+  it('requires numeric bilibili uids for edited files', () => {
+    const files = ok()
+    files['成员'].accounts = { bilibili: '12.5' }
+
+    const lenient = validateFiles(files)
+    expect(lenient.find((i) => i.code === 'bilibili-uid')?.severity).toBe('warning')
+
+    const strict = validateFiles(files, { strictFiles: ['成员'] })
+    expect(strict.find((i) => i.code === 'bilibili-uid')?.severity).toBe('error')
+  })
+
+  it('requires at least one account for a vtuber being edited', () => {
+    const files = ok()
+    files['成员'].accounts = {}
+
+    expect(validateFiles(files, { strictFiles: ['成员'] }).some((i) => i.code === 'account-required')).toBe(true)
+    expect(validateFiles(files).some((i) => i.code === 'account-required')).toBe(false)
+  })
+
+  it('leaves historical files alone when they are not being edited', () => {
+    const files = ok()
+    files['历史条目'] = { name: { cn: '历史条目' }, accounts: { bilibili: '12.5' } }
+    const issues = validateFiles(files, { strictFiles: ['成员'] })
+    expect(issues.filter((i) => i.severity === 'error')).toEqual([])
+  })
 })
 
 describe('diffDocument', () => {

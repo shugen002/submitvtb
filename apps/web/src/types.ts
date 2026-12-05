@@ -38,18 +38,21 @@ export interface VtbDetail {
 
 export interface SubmissionResult {
   id: string
-  code: string
+  caseNo: string
   createdAt: number
   warnings: ValidationIssue[]
 }
 
+export type CaseStatus = 'pending' | 'observed' | 'approved' | 'rejected'
+
 export interface SubmissionStatus {
-  status: 'pending' | 'approved' | 'rejected'
+  caseNo: string
+  status: CaseStatus
   note: string | null
   createdAt: number
   decidedAt: number | null
   decisionNote: string | null
-  commitSha: string | null
+  decisionReasons: string[]
   changes: { file: string; action: string; result: string }[]
 }
 
@@ -66,14 +69,15 @@ export interface Me {
 
 export interface ReviewItem {
   id: string
-  codeHint: string
+  caseNo: string
   note: string | null
   contact: string | null
-  status: 'pending' | 'approved' | 'rejected'
+  status: CaseStatus
   createdAt: number
   decidedAt: number | null
   decidedBy: string | null
   decisionNote: string | null
+  decisionReasons: string[]
   commitSha: string | null
   changeCount: number
 }
@@ -97,11 +101,18 @@ export interface ReviewDetail {
   canApprove: boolean
 }
 
-export interface Draft {
-  file: string
-  content: VtbFile
-  baseBlobSha?: string
-  original?: VtbFile
-  updatedAt: number
-  deleting?: boolean
+export interface ReasonItem {
+  id: number
+  label: string
+}
+
+export interface Reasons {
+  observe: ReasonItem[]
+  reject: ReasonItem[]
+}
+
+export interface AdminReason extends ReasonItem {
+  kind: 'observe' | 'reject'
+  sort: number
+  active: boolean
 }

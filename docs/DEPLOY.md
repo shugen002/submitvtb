@@ -97,8 +97,8 @@ routes = [
 
 ## 8. 验证
 
-1. 匿名提交一条新条目（Turnstile 通过），拿到查询码。
-2. `/status` 用查询码能看到 `pending`。
+1. 匿名提交一条新条目（Turnstile 通过），拿到编号 `C-YYMMDD-XXXX`。
+2. `/status` 用编号能看到 `pending`。
 3. 审核员登录 `/review`，看到 diff 和校验结果。
 4. 批准后回 `dd-center/vdb` 看是否出现一条 `chore(vdb): apply submission …` 的 commit，
    以及 Actions 是否重新生成了 `json/*.json`。

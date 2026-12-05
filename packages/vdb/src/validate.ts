@@ -16,12 +16,19 @@ export interface ValidateOptions {
   linkSyntax?: LinkSyntax
   /** Skip expensive rules when only checking a single file. */
   skip?: string[]
+  /**
+   * Files being created or edited right now. Entry-level rules (strict account
+   * formats, "a VTuber needs an account") are only enforced for these, so the
+   * 10k historical files cannot block a submission.
+   */
+  strictFiles?: string[]
 }
 
 export function validateFiles(files: VdbFiles, options: ValidateOptions = {}): ValidationIssue[] {
   const uuidNamespace = options.uuidNamespace ?? DEFAULT_UUID_NAMESPACE
   const linkSyntax = options.linkSyntax ?? DEFAULT_LINK_SYNTAX
   const skip = new Set(options.skip ?? [])
+  const strict = new Set(options.strictFiles ?? [])
   const issues: ValidationIssue[] = []
 
   const add = (issue: ValidationIssue) => {
@@ -115,6 +122,7 @@ export function validateFiles(files: VdbFiles, options: ValidateOptions = {}): V
 
     for (const account of vtb.accounts) {
       const { platform, id } = account
+      const isStrict = strict.has(vtb.file)
 
       if (!linkSyntax[platform]) {
         add({
@@ -148,6 +156,18 @@ export function validateFiles(files: VdbFiles, options: ValidateOptions = {}): V
         })
       }
 
+      // Bilibili UIDs are numeric; anything else is a paste error.
+      if (platform === 'bilibili' && id && !/^\d+$/.test(id)) {
+        add({
+          code: 'bilibili-uid',
+          severity: isStrict ? 'error' : 'warning',
+          file: vtb.file,
+          platform,
+          id,
+          message: `Bilibili UID 必须是纯数字 / bilibili uid must be digits: ${id}`,
+        })
+      }
+
       if (!id) continue
       const key = `${platform}\u0000${id}`
       const owner = accountSeen.get(key)
@@ -163,6 +183,16 @@ export function validateFiles(files: VdbFiles, options: ValidateOptions = {}): V
       } else {
         accountSeen.set(key, vtb.file)
       }
+    }
+
+    // A VTuber without any account is not useful; groups may have none.
+    if (vtb.type === 'vtuber' && strict.has(vtb.file) && vtb.accounts.length === 0) {
+      add({
+        code: 'account-required',
+        severity: 'error',
+        file: vtb.file,
+        message: '虚拟主播至少需要一个账号 / a VTuber needs at least one account',
+      })
     }
   }
 

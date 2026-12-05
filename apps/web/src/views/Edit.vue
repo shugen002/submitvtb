@@ -11,23 +11,25 @@ import {
   NForm,
   NFormItem,
   NInput,
+  NResult,
   NSelect,
   NSpace,
   NTag,
+  useDialog,
   useMessage,
 } from 'naive-ui'
 import { normalizeFilename } from '@submit-vdb/vdb'
-import { api } from '../api'
+import { ApiError, api } from '../api'
 import { metaState } from '../composables/meta'
-import { useDrafts } from '../stores/drafts'
 import { platformLabel, TYPE_LABELS } from '../labels'
-import type { VtbDetail, VtbFile } from '../types'
+import type { SubmissionResult, ValidationIssue, VtbDetail, VtbFile } from '../types'
+import Turnstile from '../components/Turnstile.vue'
 
 const props = defineProps<{ file?: string }>()
 const route = useRoute()
 const router = useRouter()
 const message = useMessage()
-const drafts = useDrafts()
+const dialog = useDialog()
 
 const fileName = ref('')
 const nameConflict = ref<string | null>(null)
@@ -38,13 +40,19 @@ const group = ref<string | null>(null)
 const accounts = ref<{ platform: string; id: string }[]>([{ platform: 'bilibili', id: '' }])
 const rest = ref<Record<string, unknown>>({})
 
+const note = ref('')
+const contact = ref('')
+const turnstileToken = ref('')
+
 const sha = ref<string | undefined>()
 const original = ref<VtbFile | undefined>()
 const groups = ref<string[]>([])
 
 const loading = ref(false)
-const saving = ref(false)
+const submitting = ref(false)
 const error = ref<string | null>(null)
+const issues = ref<ValidationIssue[]>([])
+const submitted = ref<SubmissionResult | null>(null)
 
 const isNew = computed(() => !props.file)
 const title = computed(() => {
@@ -96,8 +104,7 @@ async function loadGroups() {
 
 async function load() {
   error.value = null
-  await drafts.ensureLoaded()
-
+  submitted.value = null
   const initialType = String(route.query.type ?? 'vtuber')
   const file = props.file
 
@@ -111,14 +118,6 @@ async function load() {
     rest.value = {}
     sha.value = undefined
     original.value = undefined
-    return
-  }
-
-  const draft = drafts.state.items[file]
-  if (draft) {
-    applyContent(file, draft.content)
-    sha.value = draft.baseBlobSha
-    original.value = draft.original
     return
   }
 
@@ -147,10 +146,10 @@ function buildContent(): VtbFile {
 
   const accountMap: Record<string, string | string[]> = {}
   for (const { platform, id } of accounts.value) {
-    if (!platform || !id) continue
+    if (!platform || !id.trim()) continue
     const existing = accountMap[platform]
-    if (existing === undefined) accountMap[platform] = id
-    else accountMap[platform] = [...[existing].flat(), id]
+    if (existing === undefined) accountMap[platform] = id.trim()
+    else accountMap[platform] = [...[existing].flat(), id.trim()]
   }
 
   const content: VtbFile = { ...rest.value, name }
@@ -199,50 +198,83 @@ async function checkConflict() {
   }
   try {
     const result = await api<{ exists: boolean }>(`/lookup?file=${encodeURIComponent(raw)}`)
-    nameConflict.value = result.exists ? '已有同名资料，保存后会直接修改那一条' : null
+    nameConflict.value = result.exists ? '已有同名资料，提交后会直接修改那一条' : null
   } catch {
     nameConflict.value = null
   }
 }
 
-async function save() {
-  error.value = null
-  const target = props.file ? fileName.value.trim() || props.file : await resolveFileName()
+function localCheck(content: VtbFile): string | null {
+  if (!Object.keys(content.name).length) return '请至少填写一个名字'
+  if (type.value === 'vtuber' && !Object.keys(content.accounts ?? {}).length) {
+    return '虚拟主播至少需要一个账号'
+  }
+  const bilibili = [content.accounts?.bilibili ?? []].flat()
+  for (const id of bilibili) {
+    const value = typeof id === 'string' ? id : String((id as { id?: unknown }).id ?? '')
+    if (value && !/^\d+$/.test(value)) return 'Bilibili UID 必须是纯数字'
+  }
+  return null
+}
 
+async function send(changes: unknown[], action: string) {
+  error.value = null
+  issues.value = []
+  submitting.value = true
+  try {
+    submitted.value = await api<SubmissionResult>('/submissions', {
+      method: 'POST',
+      body: JSON.stringify({
+        note: note.value,
+        contact: contact.value,
+        turnstileToken: turnstileToken.value,
+        changes,
+      }),
+    })
+    message.success(`已提交，编号 ${submitted.value.caseNo}`)
+    await router.replace('/')
+  } catch (caught) {
+    if (caught instanceof ApiError) {
+      error.value = caught.message
+      const details = caught.details as { issues?: ValidationIssue[] } | null
+      issues.value = details?.issues ?? []
+    } else {
+      error.value = String(caught)
+    }
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function submit() {
+  const content = buildContent()
+  const problem = localCheck(content)
+  if (problem) {
+    error.value = problem
+    return
+  }
+
+  const target = props.file ?? (await resolveFileName())
   const normalized = normalizeFilename(target)
   if (!normalized.ok) {
     error.value = normalized.error
     return
   }
 
-  const content = buildContent()
-  if (!Object.keys(content.name).length) {
-    error.value = '请至少填写一个名字'
-    return
-  }
-
-  saving.value = true
-  try {
-    if (props.file && props.file !== normalized.file) {
-      await drafts.put(props.file, content, { deleting: true, original: original.value, baseBlobSha: sha.value })
-    }
-    await drafts.put(normalized.file, content, { original: original.value, baseBlobSha: sha.value })
-    message.success('已保存到草稿')
-    await router.push('/drafts')
-  } finally {
-    saving.value = false
-  }
+  await send([{ file: normalized.file, action: 'put', content, baseBlobSha: sha.value }], 'put')
 }
 
-async function remove() {
+function removeEntry() {
   if (!props.file) return
-  await drafts.put(props.file, buildContent(), {
-    deleting: true,
-    original: original.value,
-    baseBlobSha: sha.value,
+  dialog.warning({
+    title: '移除这条资料',
+    content: '提交后由审核确认，通过后才会从线上移除。',
+    positiveText: '提交移除',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      await send([{ file: props.file, action: 'delete', baseBlobSha: sha.value }], 'delete')
+    },
   })
-  message.success('已标记为移除，提交后生效')
-  await router.push('/drafts')
 }
 
 const preview = computed(() => JSON.stringify(buildContent(), null, 2))
@@ -257,113 +289,142 @@ watch(() => props.file, load)
     <h1>{{ title }}</h1>
     <n-space>
       <n-button quaternary @click="router.push('/')">返回</n-button>
-      <n-button type="primary" :loading="saving" @click="save">保存到草稿</n-button>
+      <n-button v-if="!submitted" type="primary" :loading="submitting" @click="submit">提交审核</n-button>
     </n-space>
   </div>
 
-  <div v-if="error" class="error-text">{{ error }}</div>
+  <n-card v-if="submitted" :bordered="false" class="card">
+    <n-result status="success" title="已提交审核" :description="`编号 ${submitted.caseNo}，审核通过后自动上线。`">
+      <template #footer>
+        <n-space justify="center">
+          <n-button type="primary" tag="a" :href="`/status?case=${submitted.caseNo}`">查看进度</n-button>
+          <n-button @click="router.push('/')">回到首页</n-button>
+        </n-space>
+      </template>
+    </n-result>
+  </n-card>
 
-  <n-spin :show="loading">
-    <n-card :bordered="false" class="card">
-      <n-form label-placement="top" :show-require-mark="false">
-        <n-form-item label="名字">
-          <div class="rows">
-            <div v-for="(pair, index) in names" :key="`name-${index}`" class="row">
-              <n-input v-model:value="pair[0]" placeholder="语言" style="width: 96px" />
-              <n-input v-model:value="pair[1]" placeholder="名字" />
-              <n-button quaternary type="error" :disabled="names.length <= 1" @click="names.splice(index, 1)">
-                删除
-              </n-button>
+  <template v-else>
+    <div v-if="error" class="error-text">{{ error }}</div>
+    <n-alert v-if="issues.length" type="error" :bordered="false" class="card" title="还需要修正这些">
+      <div v-for="(issue, index) in issues" :key="index" class="issue">· {{ issue.message }}</div>
+    </n-alert>
+
+    <n-spin :show="loading">
+      <n-card :bordered="false" class="card">
+        <n-form label-placement="top" :show-require-mark="false">
+          <n-form-item label="名字">
+            <div class="rows">
+              <div v-for="(pair, index) in names" :key="`name-${index}`" class="row">
+                <n-input v-model:value="pair[0]" placeholder="语言" style="width: 96px" />
+                <n-input v-model:value="pair[1]" placeholder="名字" />
+                <n-button quaternary type="error" :disabled="names.length <= 1" @click="names.splice(index, 1)">
+                  删除
+                </n-button>
+              </div>
+              <n-button dashed size="small" @click="names.push(['', ''])">添加名字</n-button>
             </div>
-            <n-button dashed size="small" @click="names.push(['', ''])">添加名字</n-button>
+            <template #feedback>
+              <span class="muted small">语言用 cn / jp / en 这类代码；第一条会作为默认显示名。</span>
+            </template>
+          </n-form-item>
+
+          <n-form-item label="类型">
+            <n-select v-model:value="type" :options="typeOptions" style="max-width: 220px" />
+          </n-form-item>
+
+          <n-form-item label="机器人">
+            <n-checkbox v-model:checked="bot">这是 24×7 自动运行的虚拟形象</n-checkbox>
+          </n-form-item>
+
+          <n-form-item v-if="type !== 'group'" label="所属社团">
+            <n-select
+              v-model:value="group"
+              :options="groupOptions"
+              filterable
+              clearable
+              placeholder="没有就留空"
+            />
+          </n-form-item>
+        </n-form>
+      </n-card>
+
+      <n-card :bordered="false" class="card" title="账号">
+        <div class="rows">
+          <div v-for="(account, index) in accounts" :key="`account-${index}`" class="row">
+            <n-select
+              v-model:value="account.platform"
+              :options="platformOptions"
+              filterable
+              style="width: 190px"
+            />
+            <n-input
+              v-model:value="account.id"
+              :placeholder="account.platform === 'other' ? '完整链接' : account.platform === 'bilibili' ? '纯数字 UID' : '账号 ID'"
+            />
+            <n-button quaternary type="error" :disabled="accounts.length <= 1" @click="accounts.splice(index, 1)">
+              删除
+            </n-button>
+            <n-tag v-if="account.id && metaState.meta?.linkSyntax[account.platform]" size="small" :bordered="false">
+              <a
+                v-if="metaState.meta.linkSyntax[account.platform].replace('{id}', account.id).startsWith('http')"
+                :href="metaState.meta.linkSyntax[account.platform].replace('{id}', account.id)"
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                预览
+              </a>
+              <span v-else class="muted">—</span>
+            </n-tag>
           </div>
-          <template #feedback>
-            <span class="muted small">语言用 cn / jp / en 这类代码；第一条会作为默认显示名。</span>
-          </template>
-        </n-form-item>
-
-        <n-form-item label="类型">
-          <n-select v-model:value="type" :options="typeOptions" style="max-width: 220px" />
-        </n-form-item>
-
-        <n-form-item label="机器人">
-          <n-checkbox v-model:checked="bot">这是 24×7 自动运行的虚拟形象</n-checkbox>
-        </n-form-item>
-
-        <n-form-item v-if="type !== 'group'" label="所属社团">
-          <n-select
-            v-model:value="group"
-            :options="groupOptions"
-            filterable
-            clearable
-            placeholder="没有就留空"
-          />
-        </n-form-item>
-      </n-form>
-    </n-card>
-
-    <n-card :bordered="false" class="card" title="账号">
-      <div class="rows">
-        <div v-for="(account, index) in accounts" :key="`account-${index}`" class="row">
-          <n-select
-            v-model:value="account.platform"
-            :options="platformOptions"
-            filterable
-            style="width: 190px"
-          />
-          <n-input
-            v-model:value="account.id"
-            :placeholder="account.platform === 'other' ? '完整链接' : '账号 ID'"
-          />
-          <n-button quaternary type="error" :disabled="accounts.length <= 1" @click="accounts.splice(index, 1)">
-            删除
+          <n-button dashed size="small" @click="accounts.push({ platform: 'bilibili', id: '' })">
+            添加账号
           </n-button>
-          <n-tag v-if="account.id && metaState.meta?.linkSyntax[account.platform]" size="small" :bordered="false">
-            <a
-              v-if="metaState.meta.linkSyntax[account.platform].replace('{id}', account.id).startsWith('http')"
-              :href="metaState.meta.linkSyntax[account.platform].replace('{id}', account.id)"
-              target="_blank"
-              rel="noreferrer noopener"
-            >
-              预览
-            </a>
-            <span v-else class="muted">—</span>
-          </n-tag>
+          <div class="muted small">虚拟主播至少要有一个账号；Bilibili 的 UID 只能是数字。</div>
         </div>
-        <n-button dashed size="small" @click="accounts.push({ platform: 'bilibili', id: '' })">
-          添加账号
-        </n-button>
-      </div>
-    </n-card>
+      </n-card>
 
-    <n-collapse :bordered="false" class="advanced">
-      <n-collapse-item title="高级设置" name="advanced">
-        <n-form-item label="资料标识">
-          <n-input
-            v-model:value="fileName"
-            :placeholder="isNew ? '留空会根据名字自动生成' : ''"
-            @blur="checkConflict"
-          />
-          <template #feedback>
-            <span v-if="nameConflict" class="warn-text">{{ nameConflict }}</span>
-            <span v-else class="muted small">
-              很少需要改。改它相当于换成另一条资料；新建时留空即可。
-            </span>
-          </template>
-        </n-form-item>
-      </n-collapse-item>
+      <n-card :bordered="false" class="card" title="提交">
+        <n-form label-placement="top" :show-require-mark="false">
+          <n-form-item label="说明（可选）">
+            <n-input v-model:value="note" type="textarea" maxlength="2000" placeholder="例如：补充了 bilibili 直播间账号" />
+          </n-form-item>
+          <n-form-item label="联系方式（可选）">
+            <n-input v-model:value="contact" maxlength="200" placeholder="邮箱 / 社交账号，方便审核时联系你" />
+          </n-form-item>
+          <n-form-item label="人机验证">
+            <Turnstile v-if="metaState.meta" :site-key="metaState.meta.turnstileSiteKey" @token="turnstileToken = $event" />
+            <span v-else class="muted small">加载中…</span>
+          </n-form-item>
+        </n-form>
+      </n-card>
 
-      <n-collapse-item title="原始数据" name="json">
-        <pre class="code-block">{{ preview }}</pre>
-      </n-collapse-item>
-    </n-collapse>
+      <n-collapse :bordered="false" class="advanced">
+        <n-collapse-item title="高级设置" name="advanced">
+          <n-form-item label="资料标识">
+            <n-input
+              v-model:value="fileName"
+              :placeholder="isNew ? '留空会根据名字自动生成' : ''"
+              @blur="checkConflict"
+            />
+            <template #feedback>
+              <span v-if="nameConflict" class="warn-text">{{ nameConflict }}</span>
+              <span v-else class="muted small">很少需要改。改它相当于换成另一条资料；新建时留空即可。</span>
+            </template>
+          </n-form-item>
+        </n-collapse-item>
 
-    <n-space style="margin-top: 8px">
-      <n-button type="primary" size="large" :loading="saving" @click="save">保存到草稿</n-button>
-      <n-button size="large" @click="router.push('/drafts')">去提交</n-button>
-      <n-button v-if="!isNew" size="large" quaternary type="error" @click="remove">移除这条资料</n-button>
-    </n-space>
-  </n-spin>
+        <n-collapse-item title="原始数据" name="json">
+          <pre class="code-block">{{ preview }}</pre>
+        </n-collapse-item>
+      </n-collapse>
+
+      <n-space style="margin-top: 8px">
+        <n-button type="primary" size="large" :loading="submitting" @click="submit">提交审核</n-button>
+        <n-button v-if="!isNew" size="large" quaternary type="error" @click="removeEntry">移除这条资料</n-button>
+      </n-space>
+    </n-spin>
+  </template>
 </template>
 
 <style scoped>
@@ -409,6 +470,10 @@ watch(() => props.file, load)
 .error-text {
   color: #d03050;
   margin-bottom: 12px;
+}
+
+.issue {
+  font-size: 13px;
 }
 
 .warn-text {

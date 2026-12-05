@@ -12,6 +12,7 @@ import {
   NInput,
   NRadioButton,
   NRadioGroup,
+  NSelect,
   NSpace,
   NSpin,
   NTag,
@@ -19,7 +20,7 @@ import {
 } from 'naive-ui'
 import { ApiError, api } from '../api'
 import { splitTechnical } from '../labels'
-import type { ReviewDetail } from '../types'
+import type { Reasons, ReviewDetail } from '../types'
 import { changeResultLabels, formatTime, submissionStatusLabels } from '../format'
 import DiffTable from '../components/DiffTable.vue'
 
@@ -28,24 +29,31 @@ const router = useRouter()
 const message = useMessage()
 
 const detail = ref<ReviewDetail | null>(null)
+const reasons = ref<Reasons>({ observe: [], reject: [] })
 const loading = ref(false)
 const error = ref<string | null>(null)
 const busy = ref(false)
 
 const approveNote = ref('')
+const observeReasons = ref<string[]>([])
+const observeNote = ref('')
+const rejectReasons = ref<string[]>([])
 const rejectNote = ref('')
+
 const resolutions = ref<Record<string, 'overwrite' | 'skip'>>({})
 
 const conflicts = computed(() => detail.value?.changes.filter((change) => change.conflict) ?? [])
 const allResolved = computed(() => conflicts.value.every((change) => !!resolutions.value[change.file]))
 const errors = computed(() => (detail.value?.issues ?? []).filter((issue) => issue.severity === 'error'))
 const warnings = computed(() => (detail.value?.issues ?? []).filter((issue) => issue.severity === 'warning'))
+const decidable = computed(
+  () => detail.value?.submission.status === 'pending' || detail.value?.submission.status === 'observed',
+)
 
-const statusType: Record<string, 'warning' | 'success' | 'error'> = {
-  pending: 'warning',
-  approved: 'success',
-  rejected: 'error',
-}
+const observeOptions = computed(() => reasons.value.observe.map((item) => ({ label: item.label, value: item.label })))
+const rejectOptions = computed(() => reasons.value.reject.map((item) => ({ label: item.label, value: item.label })))
+
+const errorParts = computed(() => splitTechnical(error.value ?? ''))
 
 function changeTitle(change: ReviewDetail['changes'][number]): string {
   for (const value of Object.values(change.content?.name ?? {})) {
@@ -70,6 +78,14 @@ async function load() {
   }
 }
 
+async function loadReasons() {
+  try {
+    reasons.value = await api<Reasons>('/review/reasons')
+  } catch {
+    // reasons are optional; the free text field still works
+  }
+}
+
 async function approve() {
   if (!detail.value) return
   busy.value = true
@@ -79,7 +95,7 @@ async function approve() {
       `/review/submissions/${props.id}/approve`,
       { method: 'POST', body: JSON.stringify({ resolution: resolutions.value, note: approveNote.value || undefined }) },
     )
-    message.success(`已通过：${result.applied.length} 项修改上线${result.skipped.length ? `，跳过 ${result.skipped.length} 项` : ''}`)
+    message.success(`已通过：${result.applied.length} 项上线${result.skipped.length ? `，跳过 ${result.skipped.length} 项` : ''}`)
     await load()
   } catch (caught) {
     if (caught instanceof ApiError && caught.code === 'conflict') {
@@ -92,14 +108,30 @@ async function approve() {
   }
 }
 
+async function observe() {
+  busy.value = true
+  error.value = null
+  try {
+    await api(`/review/submissions/${props.id}/observe`, {
+      method: 'POST',
+      body: JSON.stringify({ reasons: observeReasons.value, note: observeNote.value || undefined }),
+    })
+    message.success('已标记为观察中')
+    await load()
+  } catch (caught) {
+    message.error((caught as Error).message)
+  } finally {
+    busy.value = false
+  }
+}
+
 async function reject() {
-  if (!detail.value) return
   busy.value = true
   error.value = null
   try {
     await api(`/review/submissions/${props.id}/reject`, {
       method: 'POST',
-      body: JSON.stringify({ note: rejectNote.value }),
+      body: JSON.stringify({ reasons: rejectReasons.value, note: rejectNote.value || undefined }),
     })
     message.success('已驳回')
     await load()
@@ -110,7 +142,9 @@ async function reject() {
   }
 }
 
-onMounted(load)
+onMounted(async () => {
+  await Promise.all([load(), loadReasons()])
+})
 watch(() => props.id, load)
 </script>
 
@@ -120,29 +154,42 @@ watch(() => props.id, load)
     <n-button quaternary @click="router.push('/review')">返回列表</n-button>
   </div>
 
-  <div v-if="error" class="error-text">{{ splitTechnical(error).text }}</div>
-  <details v-if="error && splitTechnical(error).detail" class="tech">
+  <div v-if="error" class="error-text">{{ errorParts.text }}</div>
+  <details v-if="errorParts.detail" class="tech">
     <summary>技术细节</summary>
-    <div class="mono small">{{ splitTechnical(error).detail }}</div>
+    <div class="mono small">{{ errorParts.detail }}</div>
   </details>
   <n-spin :show="loading && !detail">
     <template v-if="detail">
       <n-card :bordered="false" class="card">
         <n-descriptions :column="3" label-placement="left" bordered size="small">
           <n-descriptions-item label="编号">
-            <span class="mono">{{ detail.submission.codeHint }}-****</span>
+            <span class="mono">{{ detail.submission.caseNo }}</span>
           </n-descriptions-item>
           <n-descriptions-item label="状态">
-            <n-tag :type="statusType[detail.submission.status]" size="small" :bordered="false">
+            <n-tag
+              size="small"
+              :bordered="false"
+              :type="detail.submission.status === 'observed' ? 'info' : detail.submission.status === 'approved' ? 'success' : detail.submission.status === 'rejected' ? 'error' : 'warning'"
+            >
               {{ submissionStatusLabels[detail.submission.status] }}
             </n-tag>
           </n-descriptions-item>
           <n-descriptions-item label="提交时间">{{ formatTime(detail.submission.createdAt) }}</n-descriptions-item>
           <n-descriptions-item label="说明" :span="3">{{ detail.submission.note || '—' }}</n-descriptions-item>
           <n-descriptions-item label="联系方式" :span="3">{{ detail.submission.contact || '—' }}</n-descriptions-item>
-          <n-descriptions-item v-if="detail.submission.decidedBy" label="处理人" :span="3">
+          <n-descriptions-item v-if="detail.submission.decidedBy" label="处理" :span="3">
             @{{ detail.submission.decidedBy }} · {{ formatTime(detail.submission.decidedAt) }}
-            <template v-if="detail.submission.decisionNote"> · {{ detail.submission.decisionNote }}</template>
+          </n-descriptions-item>
+          <n-descriptions-item v-if="detail.submission.decisionReasons.length" label="理由" :span="3">
+            <n-space>
+              <n-tag v-for="reason in detail.submission.decisionReasons" :key="reason" size="small" :bordered="false">
+                {{ reason }}
+              </n-tag>
+            </n-space>
+          </n-descriptions-item>
+          <n-descriptions-item v-if="detail.submission.decisionNote" label="补充" :span="3">
+            {{ detail.submission.decisionNote }}
           </n-descriptions-item>
         </n-descriptions>
       </n-card>
@@ -160,7 +207,7 @@ watch(() => props.id, load)
       <n-card v-for="change in detail.changes" :key="change.file" :bordered="false" class="card">
         <template #header>
           <n-space align="center">
-            <span class="mono">{{ changeTitle(change) }}</span>
+            <span>{{ changeTitle(change) }}</span>
             <n-tag
               size="small"
               :bordered="false"
@@ -186,10 +233,10 @@ watch(() => props.id, load)
         <DiffTable :diff="change.diff" />
       </n-card>
 
-      <div v-if="detail.submission.status === 'pending'" class="actions">
+      <div v-if="decidable" class="actions">
         <n-card :bordered="false" class="card">
           <template #header>通过</template>
-          <p class="muted small">通过后立刻上线，提交者可以用查询码看到结果。</p>
+          <p class="muted small">通过后立刻上线，提交者可以用编号查看结果。</p>
           <div v-if="conflicts.length && !allResolved" class="muted small warn">还有冲突项未选择处理方式。</div>
           <n-input v-model:value="approveNote" placeholder="备注（可选）" style="margin: 12px 0" />
           <n-button type="primary" :disabled="busy || !detail.canApprove || !allResolved" @click="approve">
@@ -198,15 +245,42 @@ watch(() => props.id, load)
         </n-card>
 
         <n-card :bordered="false" class="card">
+          <template #header>观察</template>
+          <p class="muted small">暂时不处理，留在观察列表里，之后随时可以通过或驳回。</p>
+          <n-select
+            v-model:value="observeReasons"
+            multiple
+            filterable
+            tag
+            :options="observeOptions"
+            placeholder="选择原因（可多选）"
+            style="margin-bottom: 10px"
+          />
+          <n-input v-model:value="observeNote" type="textarea" placeholder="补充说明（可选）" style="margin-bottom: 12px" />
+          <n-button :disabled="busy || (!observeReasons.length && observeNote.trim().length < 3)" @click="observe">
+            标记观察
+          </n-button>
+        </n-card>
+
+        <n-card :bordered="false" class="card">
           <template #header>驳回</template>
           <p class="muted small">理由会展示给提交者。</p>
-          <n-input
-            v-model:value="rejectNote"
-            type="textarea"
-            placeholder="例如：信息不足，请补充 bilibili 账号"
-            style="margin: 12px 0"
+          <n-select
+            v-model:value="rejectReasons"
+            multiple
+            filterable
+            tag
+            :options="rejectOptions"
+            placeholder="选择原因（可多选）"
+            style="margin-bottom: 10px"
           />
-          <n-button type="error" secondary :disabled="busy || rejectNote.trim().length < 3" @click="reject">
+          <n-input v-model:value="rejectNote" type="textarea" placeholder="补充说明（可选）" style="margin-bottom: 12px" />
+          <n-button
+            type="error"
+            secondary
+            :disabled="busy || (!rejectReasons.length && rejectNote.trim().length < 3)"
+            @click="reject"
+          >
             驳回
           </n-button>
         </n-card>
@@ -235,8 +309,9 @@ watch(() => props.id, load)
 
 .actions {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 16px;
+  align-items: start;
 }
 
 .issue {

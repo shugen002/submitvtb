@@ -17,10 +17,8 @@ import { verifyTurnstile } from '../turnstile'
 import {
   ApiError,
   assertOptionalString,
+  caseNumber,
   clientIp,
-  formatCode,
-  normalizeCode,
-  randomCode,
   randomId,
   readJson,
   sha256Hex,
@@ -231,7 +229,9 @@ routes.post('/submissions', async (c) => {
   }
 
   const next = applyChanges(dataset.files, changes)
-  const issues = validateFiles(next)
+  const issues = validateFiles(next, {
+    strictFiles: changes.filter((change) => change.action === 'put').map((change) => change.file),
+  })
   const errors = issues.filter((issue) => issue.severity === 'error')
   if (errors.length) {
     throw new ApiError(422, 'validation_failed', '数据校验未通过 / validation failed', { issues })
@@ -251,17 +251,16 @@ routes.post('/submissions', async (c) => {
   }
 
   const id = randomId(10)
-  const code = randomCode(8)
-  const codeHash = await sha256Hex(code)
+  const caseNo = caseNumber()
   const ipHash = (await sha256Hex(ip)).slice(0, 32)
   const userAgent = (c.req.raw.headers.get('user-agent') ?? '').slice(0, 300)
   const now = Date.now()
 
   const statements = [
     c.env.DB.prepare(
-      `INSERT INTO submissions (id, code_hash, code_hint, note, contact, status, created_at, ip_hash, user_agent)
-       VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
-    ).bind(id, codeHash, formatCode(code).slice(0, 4), note ?? null, contact ?? null, now, ipHash, userAgent),
+      `INSERT INTO submissions (id, case_no, note, contact, status, created_at, ip_hash, user_agent)
+       VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)`,
+    ).bind(id, caseNo, note ?? null, contact ?? null, now, ipHash, userAgent),
     ...changes.map((change) =>
       c.env.DB.prepare(
         'INSERT INTO changes (submission_id, file, action, content, base_blob_sha) VALUES (?, ?, ?, ?, ?)',
@@ -279,7 +278,7 @@ routes.post('/submissions', async (c) => {
   return c.json(
     {
       id,
-      code: formatCode(code),
+      caseNo,
       createdAt: now,
       warnings: issues,
     },
@@ -288,26 +287,30 @@ routes.post('/submissions', async (c) => {
 })
 
 routes.get('/submissions/status', async (c) => {
-  const raw = c.req.query('code') ?? ''
-  const code = normalizeCode(raw)
-  if (code.length !== 8) throw new ApiError(400, 'invalid_code', '查询码格式错误 / invalid code')
+  const raw = c.req.query('case') ?? c.req.query('code') ?? ''
+  const caseNo = raw.trim().toUpperCase()
+  if (!/^C-\d{6}-[A-Z0-9]{4}$/.test(caseNo)) {
+    throw new ApiError(400, 'invalid_case', '编号格式错误，应为 C-YYMMDD-XXXX / invalid case number')
+  }
 
-  const codeHash = await sha256Hex(code)
   const submission = await c.env.DB.prepare(
-    'SELECT id, status, note, created_at, decided_at, decision_note, commit_sha FROM submissions WHERE code_hash = ?',
+    `SELECT id, case_no, status, note, created_at, decided_at, decision_note, decision_reasons, commit_sha
+       FROM submissions WHERE case_no = ?`,
   )
-    .bind(codeHash)
+    .bind(caseNo)
     .first<{
       id: string
-      status: 'pending' | 'approved' | 'rejected'
+      case_no: string
+      status: 'pending' | 'observed' | 'approved' | 'rejected'
       note: string | null
       created_at: number
       decided_at: number | null
       decision_note: string | null
+      decision_reasons: string | null
       commit_sha: string | null
     }>()
 
-  if (!submission) throw new ApiError(404, 'not_found', '查询码不存在 / unknown code')
+  if (!submission) throw new ApiError(404, 'not_found', '没有这个编号 / unknown case number')
 
   const changes = await c.env.DB.prepare(
     'SELECT file, action, result FROM changes WHERE submission_id = ? ORDER BY file',
@@ -316,12 +319,13 @@ routes.get('/submissions/status', async (c) => {
     .all<{ file: string; action: string; result: string }>()
 
   return c.json({
+    caseNo: submission.case_no,
     status: submission.status,
     note: submission.note,
     createdAt: submission.created_at,
     decidedAt: submission.decided_at,
     decisionNote: submission.decision_note,
-    commitSha: submission.commit_sha,
+    decisionReasons: submission.decision_reasons ? (JSON.parse(submission.decision_reasons) as string[]) : [],
     changes: changes.results,
   })
 })

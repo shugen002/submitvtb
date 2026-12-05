@@ -6,7 +6,7 @@ import { api } from '../api'
 import type { ReviewItem } from '../types'
 import { formatTime, relativeTime, submissionStatusLabels } from '../format'
 
-type Tab = 'pending' | 'approved' | 'rejected' | 'all'
+type Tab = 'pending' | 'observed' | 'approved' | 'rejected' | 'all'
 
 const tab = ref<Tab>('pending')
 const page = ref(1)
@@ -17,8 +17,9 @@ const error = ref<string | null>(null)
 
 const pageCount = computed(() => (data.value ? Math.max(1, Math.ceil(data.value.total / pageSize)) : 1))
 
-const statusType: Record<string, 'warning' | 'success' | 'error'> = {
+const statusType: Record<string, 'warning' | 'success' | 'error' | 'info'> = {
   pending: 'warning',
+  observed: 'info',
   approved: 'success',
   rejected: 'error',
 }
@@ -54,6 +55,7 @@ onMounted(load)
 
   <n-tabs :value="tab" type="line" @update:value="(value) => onTab(value as Tab)">
     <n-tab name="pending" tab="待审核" />
+    <n-tab name="observed" tab="观察中" />
     <n-tab name="approved" tab="已通过" />
     <n-tab name="rejected" tab="已驳回" />
     <n-tab name="all" tab="全部" />
@@ -67,7 +69,7 @@ onMounted(load)
         <RouterLink v-for="item in data.items" :key="item.id" :to="`/review/${item.id}`" class="row">
           <div class="main">
             <div class="line">
-              <span class="mono">{{ item.codeHint }}-****</span>
+              <span class="mono">{{ item.caseNo }}</span>
               <n-tag :type="statusType[item.status]" size="small" :bordered="false">
                 {{ submissionStatusLabels[item.status] }}
               </n-tag>

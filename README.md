@@ -17,7 +17,7 @@ GitHub 只剩下三件事：存数据、部署、给审核员做身份认证。
 | 提交 | 浏览器里编辑，生成 base64 指令塞进 Issue | `POST /api/submissions`，存进 D1 |
 | 审核 | 有人在 Issue 里看 diff、开 PR、等 CI | 自建审核台：字段级 diff + 服务端全量校验 |
 | 合并 | bot 把多个 Issue 合成一个 commit | 每次批准即时生成一次原子 commit（乐观锁重试） |
-| 通知 | Issue 评论 | 提交时返回查询码，`/status` 自助查询 |
+| 通知 | Issue 评论 | 提交后拿到编号 `C-YYMMDD-XXXX`，`/status` 自助查询 |
 | 数据 | `vtbs/*.json` | 不变 |
 | 发布 | vdb 仓库 Actions | 不变（push 即触发） |
 
@@ -43,11 +43,11 @@ Cloudflare Worker (Hono)
 
 审核一次提交的流程：
 
-1. 提交者在本地草稿里编辑若干文件，带 Turnstile token 一次性提交。
+1. 提交者填好一条资料（名字、类型、账号），带 Turnstile token 直接提交。
 2. Worker 拉取 `fs.json` 快照，把改动套上去跑**全量校验**（社团存在、账号全局不重复、
    平台已知、`bilibili/niconico/weibo/163music` 的 id 必须是数字、文件名规则、`name.default` 必填）。
    有 error 直接 422，不落库。
-3. 校验通过 → 写 `submissions` + `changes`，返回一次性查询码（只存 SHA-256）。
+3. 校验通过 → 写 `submissions` + `changes`，返回编号 `C-YYMMDD-XXXX`（公开，可凭它查进度）。
 4. 审核台展示每个文件的字段级 diff、实时校验结果、以及「提交之后文件是否被别人改过」。
 5. 批准时再校验一次（以最新快照为准），然后通过 Git Data API 生成一个 commit：
    blob → tree → commit → 更新 ref。ref 更新是 compare-and-swap，冲突就基于新 head 重试。
