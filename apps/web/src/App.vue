@@ -12,6 +12,7 @@ import {
   NMenu,
   NMessageProvider,
   NNotificationProvider,
+  NScrollbar,
   type GlobalThemeOverrides,
   type MenuOption,
 } from 'naive-ui'
@@ -33,16 +34,58 @@ const onSchemeChange = (event: MediaQueryListEvent) => {
 media.addEventListener('change', onSchemeChange)
 onBeforeUnmount(() => media.removeEventListener('change', onSchemeChange))
 
-const theme = computed(() => (isDark.value ? darkTheme : lightTheme))
-const themeOverrides: GlobalThemeOverrides = {
+const darkOverrides: GlobalThemeOverrides = {
   common: {
-    primaryColor: '#5b8cff',
-    primaryColorHover: '#7aa2ff',
-    primaryColorPressed: '#4a7aee',
-    primaryColorSuppl: '#7aa2ff',
-    borderRadius: '8px',
+    primaryColor: '#ff8ab8',
+    primaryColorHover: '#ffa6c9',
+    primaryColorPressed: '#ef6ba2',
+    primaryColorSuppl: '#ffa6c9',
+    bodyColor: '#17111a',
+    cardColor: '#1e1521',
+    modalColor: '#1e1521',
+    popoverColor: '#1e1521',
+    inputColor: '#251a29',
+    borderColor: 'rgba(255, 170, 205, 0.16)',
+    dividerColor: 'rgba(255, 170, 205, 0.14)',
+    textColorBase: '#f7e9f0',
+    textColor1: '#f7e9f0',
+    textColor2: '#e6d0dc',
+    textColor3: '#bda0b0',
+    hoverColor: 'rgba(255, 138, 184, 0.12)',
+    tableColor: 'transparent',
+    borderRadius: '10px',
+    scrollbarColor: 'rgba(255, 138, 184, 0.32)',
+    scrollbarColorHover: 'rgba(255, 138, 184, 0.55)',
   },
 }
+
+const lightOverrides: GlobalThemeOverrides = {
+  common: {
+    primaryColor: '#ff6fa5',
+    primaryColorHover: '#ff8bb8',
+    primaryColorPressed: '#ea5a92',
+    primaryColorSuppl: '#ff8bb8',
+    bodyColor: '#fff4f8',
+    cardColor: '#ffffff',
+    modalColor: '#ffffff',
+    popoverColor: '#ffffff',
+    inputColor: '#fffafc',
+    borderColor: 'rgba(255, 120, 170, 0.22)',
+    dividerColor: 'rgba(255, 120, 170, 0.18)',
+    textColorBase: '#3a2530',
+    textColor1: '#3a2530',
+    textColor2: '#5b4350',
+    textColor3: '#8a6d7c',
+    hoverColor: 'rgba(255, 111, 165, 0.1)',
+    tableColor: 'transparent',
+    borderRadius: '10px',
+    scrollbarColor: 'rgba(255, 111, 165, 0.32)',
+    scrollbarColorHover: 'rgba(255, 111, 165, 0.55)',
+  },
+}
+
+const theme = computed(() => (isDark.value ? darkTheme : lightTheme))
+const themeOverrides = computed(() => (isDark.value ? darkOverrides : lightOverrides))
 
 const activeKey = computed(() => {
   const path = route.path
@@ -127,9 +170,13 @@ onMounted(async () => {
             </header>
 
             <main class="content">
-              <div class="container">
-                <RouterView />
-              </div>
+              <n-scrollbar class="scroll">
+                <div class="page">
+                  <div class="container">
+                    <RouterView />
+                  </div>
+                </div>
+              </n-scrollbar>
             </main>
 
             <footer class="footer">
@@ -153,6 +200,7 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  background: var(--bg);
 }
 
 .topbar {
@@ -162,14 +210,21 @@ onMounted(async () => {
   gap: 20px;
   height: 56px;
   padding: 0 24px;
+  background: var(--panel);
   border-bottom: 1px solid var(--border);
-  backdrop-filter: blur(10px);
 }
 
 .content {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
+}
+
+.scroll {
+  height: 100%;
+}
+
+.page {
   padding: 28px 24px 48px;
 }
 
@@ -177,12 +232,12 @@ onMounted(async () => {
   font-weight: 700;
   font-size: 16px;
   letter-spacing: -0.02em;
-  color: inherit;
+  color: var(--text);
   white-space: nowrap;
 }
 
 .brand span {
-  opacity: 0.55;
+  color: var(--accent);
   font-weight: 500;
 }
 
@@ -199,6 +254,7 @@ onMounted(async () => {
 .footer {
   flex: none;
   padding: 10px 24px;
+  background: var(--panel);
   border-top: 1px solid var(--border);
   font-size: 12px;
 }
@@ -207,7 +263,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 8px;
-  opacity: 0.5;
+  opacity: 0.55;
 }
 
 .container {

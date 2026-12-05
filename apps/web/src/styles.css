@@ -9,18 +9,23 @@ body {
   height: 100%;
 }
 
+/* 粉色调：深夜是带一点紫的粉黑，白天是牛奶粉 */
 :root {
-  --border: rgba(255, 255, 255, 0.09);
+  --bg: #17111a;
+  --panel: #1e1521;
+  --border: rgba(255, 170, 205, 0.16);
+  --text: #f7e9f0;
+  --accent: #ff8ab8;
 }
 
 @media (prefers-color-scheme: light) {
   :root {
-    --border: rgba(0, 0, 0, 0.09);
+    --bg: #fff4f8;
+    --panel: #ffffff;
+    --border: rgba(255, 120, 170, 0.22);
+    --text: #3a2530;
+    --accent: #ff6fa5;
   }
-}
-
-#app {
-  height: 100%;
 }
 
 body {
@@ -28,20 +33,17 @@ body {
     'Microsoft YaHei', sans-serif;
   font-size: 14px;
   line-height: 1.6;
-  background: #101014;
-  color: #e5e7eb;
+  background: var(--bg);
+  color: var(--text);
   -webkit-font-smoothing: antialiased;
 }
 
-@media (prefers-color-scheme: light) {
-  body {
-    background: #f7f8fa;
-    color: #1f2430;
-  }
+#app {
+  height: 100%;
 }
 
 a {
-  color: #5b8cff;
+  color: var(--accent);
   text-decoration: none;
 }
 
@@ -111,7 +113,7 @@ pre {
 .code-block {
   white-space: pre-wrap;
   word-break: break-all;
-  background: rgba(127, 127, 127, 0.1);
+  background: rgba(255, 138, 184, 0.1);
   border-radius: 8px;
   padding: 12px;
   font-size: 12.5px;
