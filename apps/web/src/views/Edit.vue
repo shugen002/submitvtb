@@ -164,7 +164,8 @@ function buildContent(): VtbFile {
   const content: VtbFile = { ...rest.value, name }
   if (Object.keys(accountMap).length) content.accounts = accountMap
   if (type.value !== 'vtuber') content.type = type.value
-  if (bot.value) content.bot = true
+  // Groups are not "bots or humans"; the flag only applies to VTubers.
+  if (bot.value && type.value !== 'group') content.bot = true
   if (group.value && type.value !== 'group') content.group = group.value.replace(/\.json$/, '')
   else delete content.group
 
@@ -390,7 +391,7 @@ watch(() => props.file, load)
             <n-select v-model:value="type" :options="typeOptions" style="max-width: 220px" />
           </n-form-item>
 
-          <n-form-item label="机器人">
+          <n-form-item v-if="type !== 'group'" label="机器人">
             <n-checkbox v-model:checked="bot">这是 24×7 自动运行的虚拟形象</n-checkbox>
           </n-form-item>
 
