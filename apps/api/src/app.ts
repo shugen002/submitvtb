@@ -3,7 +3,7 @@ import { cors } from 'hono/cors'
 import type { AppEnv } from './env'
 import { currentReviewer } from './auth'
 import { ApiError } from './util'
-import { GitHubError } from './github'
+import { GitHubError, githubStatus } from './github'
 import publicRoutes from './routes/public'
 import authRoutes from './routes/auth'
 import reviewRoutes from './routes/review'
@@ -50,7 +50,10 @@ export function createApp() {
     await next()
   })
 
-  app.get('/api/health', (c) => c.json({ ok: true, now: Date.now() }))
+  app.get('/api/health', async (c) => {
+    const github = await githubStatus(c.env)
+    return c.json({ ok: true, now: Date.now(), github })
+  })
   app.route('/api', publicRoutes)
   app.route('/api/auth', authRoutes)
   app.route('/api/review', reviewRoutes)
@@ -67,10 +70,15 @@ export function createApp() {
     }
     if (error instanceof GitHubError) {
       console.error('github error', error.status, error.endpoint, error.body)
-      return c.json(
-        { error: { code: 'github_error', message: `GitHub API 调用失败 (${error.status})` } },
-        502,
-      )
+      const message =
+        error.status === 401
+          ? 'GITHUB_TOKEN 无效或已过期 / GitHub token is invalid or expired'
+          : error.status === 403
+            ? 'GitHub 拒绝访问：权限不足或触发限流 / forbidden by GitHub'
+            : error.status === 404
+              ? `GitHub 上找不到 ${error.endpoint} / not found (check repository or branch)`
+              : `GitHub API 调用失败 (${error.status})`
+      return c.json({ error: { code: 'github_error', message } }, 502)
     }
     console.error('unhandled error', error)
     return c.json({ error: { code: 'internal', message: '服务器内部错误 / internal error' } }, 500)

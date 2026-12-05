@@ -57,6 +57,11 @@ function decodeBase64Utf8(value: string): string {
 export class GitHubClient {
   constructor(private readonly env: Env) {}
 
+  /** Secrets pasted through a shell pipe often carry a trailing newline. */
+  private get token(): string {
+    return (this.env.GITHUB_TOKEN ?? '').trim()
+  }
+
   private get repoPath(): string {
     return `/repos/${this.env.GITHUB_OWNER}/${this.env.GITHUB_REPO}`
   }
@@ -66,7 +71,7 @@ export class GitHubClient {
       ...init,
       headers: {
         Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${this.env.GITHUB_TOKEN}`,
+        Authorization: `Bearer ${this.token}`,
         'User-Agent': 'submit-vdb-worker',
         'X-GitHub-Api-Version': '2022-11-28',
         ...(init.headers ?? {}),
@@ -220,6 +225,38 @@ async function mockCommit(env: Env, files: PendingFile[]): Promise<{ commit: str
   return { commit: `mock${Date.now().toString(16)}`, attempts: 1 }
 }
 
+export interface GitHubStatus {
+  configured: boolean
+  ok: boolean
+  login?: string
+  status?: number
+}
+
+/** Cheap self-check for the health endpoint; cached so it is not called per request. */
+export async function githubStatus(env: Env): Promise<GitHubStatus> {
+  const token = (env.GITHUB_TOKEN ?? '').trim()
+  if (!token) return { configured: false, ok: false }
+
+  const cached = await env.CACHE.get<GitHubStatus>('diag:github', 'json')
+  if (cached) return cached
+
+  try {
+    const response = await fetch(`${API}/user`, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${token}`,
+        'User-Agent': 'submit-vdb-worker',
+      },
+    })
+    const data = response.ok ? ((await response.json()) as GitHubUser) : null
+    const result: GitHubStatus = { configured: true, ok: response.ok, login: data?.login, status: response.status }
+    await env.CACHE.put('diag:github', JSON.stringify(result), { expirationTtl: 300 })
+    return result
+  } catch {
+    return { configured: true, ok: false, status: 0 }
+  }
+}
+
 export interface GitHubUser {
   id: number
   login: string
@@ -239,8 +276,8 @@ export async function exchangeOAuthCode(env: Env, code: string, redirectUri: str
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      client_id: env.GITHUB_OAUTH_CLIENT_ID,
-      client_secret: env.GITHUB_OAUTH_CLIENT_SECRET,
+      client_id: (env.GITHUB_OAUTH_CLIENT_ID ?? '').trim(),
+      client_secret: (env.GITHUB_OAUTH_CLIENT_SECRET ?? '').trim(),
       code,
       redirect_uri: redirectUri,
     }),

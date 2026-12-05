@@ -28,7 +28,9 @@ function safeRedirect(env: AppEnv['Bindings'], target: string | null | undefined
 }
 
 routes.get('/github', (c) => {
-  if (!c.env.GITHUB_OAUTH_CLIENT_ID || !c.env.GITHUB_OAUTH_CLIENT_SECRET) {
+  const clientId = (c.env.GITHUB_OAUTH_CLIENT_ID ?? '').trim()
+  const clientSecret = (c.env.GITHUB_OAUTH_CLIENT_SECRET ?? '').trim()
+  if (!clientId || !clientSecret) {
     throw new ApiError(500, 'oauth_not_configured', '未配置 GitHub OAuth / GitHub OAuth is not configured')
   }
 
@@ -42,7 +44,7 @@ routes.get('/github', (c) => {
   )
 
   const authorize = new URL('https://github.com/login/oauth/authorize')
-  authorize.searchParams.set('client_id', c.env.GITHUB_OAUTH_CLIENT_ID)
+  authorize.searchParams.set('client_id', clientId)
   authorize.searchParams.set('redirect_uri', redirectUri)
   // read:org lets GitHub answer "is this user in dd-center" for the user themself.
   authorize.searchParams.set('scope', 'read:user read:org')

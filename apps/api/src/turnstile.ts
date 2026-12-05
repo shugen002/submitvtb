@@ -11,11 +11,12 @@ interface SiteVerifyResponse {
  * skipped; the official test secret always succeeds on Cloudflare's side.
  */
 export async function verifyTurnstile(env: Env, token: string | undefined, ip: string): Promise<void> {
-  if (!env.TURNSTILE_SECRET) return
+  const secret = (env.TURNSTILE_SECRET ?? '').trim()
+  if (!secret) return
   if (!token) throw new ApiError(400, 'turnstile_required', '缺少人机验证令牌 / missing Turnstile token')
 
   const body = new FormData()
-  body.set('secret', env.TURNSTILE_SECRET)
+  body.set('secret', secret)
   body.set('response', token)
   if (ip && ip !== 'unknown') body.set('remoteip', ip)
 
