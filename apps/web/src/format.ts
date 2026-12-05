@@ -25,7 +25,7 @@ export const submissionStatusLabels: Record<string, string> = {
 
 export const changeResultLabels: Record<string, string> = {
   pending: '待处理',
-  applied: '已写入',
-  skipped: '已跳过',
+  applied: '已上线',
+  skipped: '未变更',
   conflict: '冲突',
 }

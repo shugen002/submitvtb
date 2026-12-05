@@ -153,6 +153,7 @@ routes.get('/submissions/:id', async (c) => {
         action: change.action,
         content: content ?? null,
         result: change.result,
+        existed: !!base,
         baseBlobSha: change.base_blob_sha,
         currentSha: current?.sha ?? null,
         conflict: drift,

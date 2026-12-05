@@ -83,6 +83,7 @@ export interface ReviewChange {
   action: 'put' | 'delete'
   content: VtbFile | null
   result: 'pending' | 'applied' | 'skipped' | 'conflict'
+  existed: boolean
   baseBlobSha: string | null
   currentSha: string | null
   conflict: boolean

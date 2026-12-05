@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  NAlert,
   NButton,
   NCard,
   NCheckbox,
@@ -19,6 +20,7 @@ import { normalizeFilename } from '@submit-vdb/vdb'
 import { api } from '../api'
 import { metaState } from '../composables/meta'
 import { useDrafts } from '../stores/drafts'
+import { platformLabel, TYPE_LABELS } from '../labels'
 import type { VtbDetail, VtbFile } from '../types'
 
 const props = defineProps<{ file?: string }>()
@@ -28,6 +30,7 @@ const message = useMessage()
 const drafts = useDrafts()
 
 const fileName = ref('')
+const nameConflict = ref<string | null>(null)
 const names = ref<[string, string][]>([['cn', '']])
 const type = ref('vtuber')
 const bot = ref(false)
@@ -45,19 +48,14 @@ const error = ref<string | null>(null)
 
 const isNew = computed(() => !props.file)
 const title = computed(() => {
-  if (!isNew.value) return `编辑 ${props.file}`
+  if (!isNew.value) return `修改 ${props.file}`
   return type.value === 'group' ? '新建社团' : '新建虚拟主播'
 })
 
-const typeOptions = [
-  { label: '虚拟主播', value: 'vtuber' },
-  { label: '社团', value: 'group' },
-  { label: '粉丝 / 二创', value: 'fan' },
-  { label: '未知', value: 'unknow' },
-]
+const typeOptions = Object.entries(TYPE_LABELS).map(([value, label]) => ({ label, value }))
 
 const platformOptions = computed(() =>
-  (metaState.meta?.platforms ?? []).map((platform) => ({ label: platform, value: platform })),
+  (metaState.meta?.platforms ?? []).map((platform) => ({ label: platformLabel(platform), value: platform })),
 )
 
 const groupOptions = computed(() => groups.value.map((item) => ({ label: item, value: item })))
@@ -165,9 +163,53 @@ function buildContent(): VtbFile {
   return content
 }
 
+function slugify(value: string): string {
+  return value
+    .replace(/[\\/:*?"<>|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60)
+}
+
+/** New entries get an identifier derived from their name, unless the author set one. */
+async function resolveFileName(): Promise<string> {
+  const typed = fileName.value.trim()
+  if (typed) return typed
+
+  const base = names.value.map(([, value]) => value.trim()).find(Boolean) ?? '未命名'
+  const slug = slugify(base) || '未命名'
+
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const candidate = attempt === 0 ? slug : `${slug}-${attempt + 1}`
+    try {
+      const result = await api<{ exists: boolean }>(`/lookup?file=${encodeURIComponent(candidate)}`)
+      if (!result.exists) return candidate
+    } catch {
+      return candidate
+    }
+  }
+  return `${slug}-${Date.now().toString(36)}`
+}
+
+async function checkConflict() {
+  const raw = fileName.value.trim()
+  if (!raw || props.file) {
+    nameConflict.value = null
+    return
+  }
+  try {
+    const result = await api<{ exists: boolean }>(`/lookup?file=${encodeURIComponent(raw)}`)
+    nameConflict.value = result.exists ? '已有同名资料，保存后会直接修改那一条' : null
+  } catch {
+    nameConflict.value = null
+  }
+}
+
 async function save() {
   error.value = null
-  const normalized = normalizeFilename(fileName.value)
+  const target = props.file ? fileName.value.trim() || props.file : await resolveFileName()
+
+  const normalized = normalizeFilename(target)
   if (!normalized.ok) {
     error.value = normalized.error
     return
@@ -199,7 +241,7 @@ async function remove() {
     original: original.value,
     baseBlobSha: sha.value,
   })
-  message.success('已标记为删除，提交后生效')
+  message.success('已标记为移除，提交后生效')
   await router.push('/drafts')
 }
 
@@ -224,31 +266,12 @@ watch(() => props.file, load)
   <n-spin :show="loading">
     <n-card :bordered="false" class="card">
       <n-form label-placement="top" :show-require-mark="false">
-        <n-form-item label="文件名">
-          <n-input
-            v-model:value="fileName"
-            :disabled="!isNew"
-            placeholder="一般用名字，不需要写 .json"
-          >
-            <template #suffix><span class="muted">.json</span></template>
-          </n-input>
-          <template #feedback>
-            <span v-if="isNew" class="muted small">会作为这条资料的唯一标识，改文件名相当于新建一条。</span>
-            <span v-else class="muted small">改了文件名会同时移除旧文件。</span>
-          </template>
-        </n-form-item>
-
         <n-form-item label="名字">
           <div class="rows">
             <div v-for="(pair, index) in names" :key="`name-${index}`" class="row">
               <n-input v-model:value="pair[0]" placeholder="语言" style="width: 96px" />
               <n-input v-model:value="pair[1]" placeholder="名字" />
-              <n-button
-                quaternary
-                type="error"
-                :disabled="names.length <= 1"
-                @click="names.splice(index, 1)"
-              >
+              <n-button quaternary type="error" :disabled="names.length <= 1" @click="names.splice(index, 1)">
                 删除
               </n-button>
             </div>
@@ -286,9 +309,12 @@ watch(() => props.file, load)
             v-model:value="account.platform"
             :options="platformOptions"
             filterable
-            style="width: 170px"
+            style="width: 190px"
           />
-          <n-input v-model:value="account.id" :placeholder="account.platform === 'other' ? '完整链接' : '账号 ID'" />
+          <n-input
+            v-model:value="account.id"
+            :placeholder="account.platform === 'other' ? '完整链接' : '账号 ID'"
+          />
           <n-button quaternary type="error" :disabled="accounts.length <= 1" @click="accounts.splice(index, 1)">
             删除
           </n-button>
@@ -310,16 +336,32 @@ watch(() => props.file, load)
       </div>
     </n-card>
 
-    <n-collapse :bordered="false" style="margin: 8px 0 20px">
-      <n-collapse-item title="查看数据预览" name="preview">
+    <n-collapse :bordered="false" class="advanced">
+      <n-collapse-item title="高级设置" name="advanced">
+        <n-form-item label="资料标识">
+          <n-input
+            v-model:value="fileName"
+            :placeholder="isNew ? '留空会根据名字自动生成' : ''"
+            @blur="checkConflict"
+          />
+          <template #feedback>
+            <span v-if="nameConflict" class="warn-text">{{ nameConflict }}</span>
+            <span v-else class="muted small">
+              很少需要改。改它相当于换成另一条资料；新建时留空即可。
+            </span>
+          </template>
+        </n-form-item>
+      </n-collapse-item>
+
+      <n-collapse-item title="原始数据" name="json">
         <pre class="code-block">{{ preview }}</pre>
       </n-collapse-item>
     </n-collapse>
 
-    <n-space>
+    <n-space style="margin-top: 8px">
       <n-button type="primary" size="large" :loading="saving" @click="save">保存到草稿</n-button>
       <n-button size="large" @click="router.push('/drafts')">去提交</n-button>
-      <n-button v-if="!isNew" size="large" quaternary type="error" @click="remove">标记删除</n-button>
+      <n-button v-if="!isNew" size="large" quaternary type="error" @click="remove">移除这条资料</n-button>
     </n-space>
   </n-spin>
 </template>
@@ -354,6 +396,25 @@ watch(() => props.file, load)
   align-self: flex-start;
 }
 
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.advanced {
+  margin-bottom: 20px;
+}
+
+.error-text {
+  color: #d03050;
+  margin-bottom: 12px;
+}
+
+.warn-text {
+  color: #f0a020;
+}
+
 :deep(.n-form-item) {
   margin-bottom: 20px;
 }
@@ -364,16 +425,5 @@ watch(() => props.file, load)
 
 :deep(.n-form-item-feedback-wrapper) {
   padding-top: 4px;
-}
-
-.row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.error-text {
-  color: #d03050;
-  margin-bottom: 12px;
 }
 </style>

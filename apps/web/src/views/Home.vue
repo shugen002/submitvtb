@@ -12,6 +12,7 @@ import {
 } from 'naive-ui'
 import { api } from '../api'
 import type { VtbList } from '../types'
+import { typeLabel } from '../labels'
 
 const router = useRouter()
 const PAGE_SIZE = 20
@@ -69,7 +70,7 @@ function open(file: string) {
   </section>
 
   <n-card :bordered="false" class="panel">
-    <n-input v-model:value="query" placeholder="搜索名字、文件名、平台账号…" clearable />
+    <n-input v-model:value="query" placeholder="搜索名字、平台账号…" clearable />
 
     <div class="list-head">
       <span class="muted small" v-if="data">共 {{ data.total.toLocaleString() }} 条</span>
@@ -85,14 +86,13 @@ function open(file: string) {
           <div class="entry-main">
             <div class="entry-name">{{ item.name }}</div>
             <div class="entry-sub">
-              <span class="mono">{{ item.file }}.json</span>
-              <n-tag size="small" :bordered="false">{{ item.type }}</n-tag>
+              <n-tag size="small" :bordered="false">{{ typeLabel(item.type) }}</n-tag>
               <span v-if="item.bot" class="muted">机器人</span>
               <span class="muted">{{ item.accounts }} 个账号</span>
               <span v-if="item.group" class="muted">社团 {{ item.group }}</span>
             </div>
           </div>
-          <n-button size="small" tertiary @click="open(item.file)">编辑</n-button>
+          <n-button size="small" tertiary @click="open(item.file)">修改</n-button>
         </div>
       </div>
 

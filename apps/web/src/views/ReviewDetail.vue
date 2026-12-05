@@ -18,6 +18,7 @@ import {
   useMessage,
 } from 'naive-ui'
 import { ApiError, api } from '../api'
+import { splitTechnical } from '../labels'
 import type { ReviewDetail } from '../types'
 import { changeResultLabels, formatTime, submissionStatusLabels } from '../format'
 import DiffTable from '../components/DiffTable.vue'
@@ -44,6 +45,14 @@ const statusType: Record<string, 'warning' | 'success' | 'error'> = {
   pending: 'warning',
   approved: 'success',
   rejected: 'error',
+}
+
+function changeTitle(change: ReviewDetail['changes'][number]): string {
+  for (const value of Object.values(change.content?.name ?? {})) {
+    const first = [value].flat()[0]
+    if (first) return first
+  }
+  return change.file
 }
 
 async function load() {
@@ -111,7 +120,11 @@ watch(() => props.id, load)
     <n-button quaternary @click="router.push('/review')">返回列表</n-button>
   </div>
 
-  <div v-if="error" class="error-text">{{ error }}</div>
+  <div v-if="error" class="error-text">{{ splitTechnical(error).text }}</div>
+  <details v-if="error && splitTechnical(error).detail" class="tech">
+    <summary>技术细节</summary>
+    <div class="mono small">{{ splitTechnical(error).detail }}</div>
+  </details>
   <n-spin :show="loading && !detail">
     <template v-if="detail">
       <n-card :bordered="false" class="card">
@@ -147,9 +160,13 @@ watch(() => props.id, load)
       <n-card v-for="change in detail.changes" :key="change.file" :bordered="false" class="card">
         <template #header>
           <n-space align="center">
-            <span class="mono">{{ change.file }}.json</span>
-            <n-tag size="small" :bordered="false" :type="change.action === 'delete' ? 'error' : 'warning'">
-              {{ change.action === 'delete' ? '删除' : '写入' }}
+            <span class="mono">{{ changeTitle(change) }}</span>
+            <n-tag
+              size="small"
+              :bordered="false"
+              :type="change.action === 'delete' ? 'error' : change.existed ? 'warning' : 'success'"
+            >
+              {{ change.action === 'delete' ? '移除' : change.existed ? '修改' : '新增' }}
             </n-tag>
             <n-tag v-if="change.conflict" size="small" :bordered="false" type="error">提交后已被修改</n-tag>
             <n-tag v-if="change.result !== 'pending'" size="small" :bordered="false">
@@ -159,7 +176,7 @@ watch(() => props.id, load)
         </template>
 
         <div v-if="change.conflict" class="conflict">
-          <div class="conflict-title">这项资料在提交之后被改过，选择保留哪一版：</div>
+          <div class="conflict-title">这条资料在你审核之前被改过了，选择保留哪一版：</div>
           <n-radio-group v-model:value="resolutions[change.file]">
             <n-radio-button value="skip">保留线上版本</n-radio-button>
             <n-radio-button value="overwrite">使用本次提交</n-radio-button>

@@ -16,6 +16,7 @@ import { diffDocument } from '@submit-vdb/vdb'
 import { ApiError, api } from '../api'
 import { metaState } from '../composables/meta'
 import { useDrafts } from '../stores/drafts'
+import { splitTechnical } from '../labels'
 import type { SubmissionResult, ValidationIssue } from '../types'
 import DiffTable from '../components/DiffTable.vue'
 import Turnstile from '../components/Turnstile.vue'
@@ -41,6 +42,16 @@ const error = ref<string | null>(null)
 const issues = ref<ValidationIssue[]>([])
 const result = ref<SubmissionResult | null>(null)
 const copied = ref(false)
+
+const errorParts = computed(() => splitTechnical(error.value ?? ''))
+
+function draftTitle(draft: { file: string; content: { name?: Record<string, string | string[]> } }): string {
+  for (const value of Object.values(draft.content.name ?? {})) {
+    const first = [value].flat()[0]
+    if (first) return first
+  }
+  return draft.file
+}
 
 function discard(file: string) {
   dialog.warning({
@@ -125,7 +136,11 @@ async function submit() {
 
   <template v-else>
     <n-card v-if="error" :bordered="false" class="card">
-      <div class="error-text">{{ error }}</div>
+      <div class="error-text">{{ errorParts.text }}</div>
+      <details v-if="errorParts.detail" class="tech">
+        <summary>技术细节</summary>
+        <div class="mono small">{{ errorParts.detail }}</div>
+      </details>
       <div v-if="issues.length" class="issues">
         <div v-for="(issue, index) in issues" :key="index" class="issue">· {{ issue.message }}</div>
       </div>
@@ -145,15 +160,15 @@ async function submit() {
     <n-card v-for="{ draft, diff } in items" :key="draft.file" :bordered="false" class="card">
       <template #header>
         <div class="draft-head">
-          <span class="mono">{{ draft.file }}.json</span>
-          <n-tag v-if="draft.deleting" type="error" size="small" :bordered="false">删除</n-tag>
+          <span>{{ draftTitle(draft) }}</span>
+          <n-tag v-if="draft.deleting" type="error" size="small" :bordered="false">移除</n-tag>
           <n-tag v-else-if="!draft.original" type="success" size="small" :bordered="false">新增</n-tag>
           <n-tag v-else type="warning" size="small" :bordered="false">修改</n-tag>
         </div>
       </template>
       <template #header-extra>
         <n-space>
-          <n-button size="small" tertiary @click="router.push(`/edit/${encodeURIComponent(draft.file)}`)">继续编辑</n-button>
+          <n-button size="small" tertiary @click="router.push(`/edit/${encodeURIComponent(draft.file)}`)">继续修改</n-button>
           <n-button size="small" tertiary type="error" @click="discard(draft.file)">丢弃</n-button>
         </n-space>
       </template>
@@ -180,8 +195,7 @@ async function submit() {
         <n-button type="primary" size="large" :loading="submitting" @click="submit">
           提交 {{ items.length }} 项修改
         </n-button>
-      </n-space>
-    </n-card>
+      </n-space>    </n-card>
   </template>
 </template>
 

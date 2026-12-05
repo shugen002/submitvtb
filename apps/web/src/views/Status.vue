@@ -32,7 +32,7 @@ const statusType: Record<string, 'default' | 'success' | 'error' | 'warning'> = 
 
 const columns: DataTableColumns<SubmissionStatus['changes'][number]> = [
   { title: '资料', key: 'file', render: (row) => `${row.file}.json` },
-  { title: '操作', key: 'action', render: (row) => (row.action === 'put' ? '写入' : '删除') },
+  { title: '操作', key: 'action', render: (row) => (row.action === 'put' ? '新增或修改' : '移除') },
   {
     title: '结果',
     key: 'result',

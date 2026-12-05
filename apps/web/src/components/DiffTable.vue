@@ -2,12 +2,13 @@
 import { h } from 'vue'
 import { NDataTable, NTag, type DataTableColumns } from 'naive-ui'
 import type { FieldDiff } from '../types'
+import { toRows, type DiffRow } from '../labels'
 
-defineProps<{ diff: FieldDiff[] }>()
+const props = defineProps<{ diff: FieldDiff[] }>()
 
 const kindLabel: Record<FieldDiff['kind'], string> = {
   added: '新增',
-  removed: '删除',
+  removed: '移除',
   changed: '修改',
 }
 
@@ -17,15 +18,8 @@ const kindType: Record<FieldDiff['kind'], 'success' | 'error' | 'warning'> = {
   changed: 'warning',
 }
 
-function format(value: unknown): string {
-  if (value === undefined) return '—'
-  if (value === null) return 'null'
-  if (typeof value === 'string') return value
-  return JSON.stringify(value)
-}
-
-const columns: DataTableColumns<FieldDiff> = [
-  { title: '字段', key: 'path', width: 190, ellipsis: { tooltip: true } },
+const columns: DataTableColumns<DiffRow> = [
+  { title: '项目', key: 'label', width: 180, ellipsis: { tooltip: true } },
   {
     title: '变更',
     key: 'kind',
@@ -33,20 +27,22 @@ const columns: DataTableColumns<FieldDiff> = [
     render: (row) =>
       h(NTag, { size: 'small', bordered: false, type: kindType[row.kind] }, { default: () => kindLabel[row.kind] }),
   },
-  { title: '原值', key: 'before', render: (row) => format(row.before) },
-  { title: '新值', key: 'after', render: (row) => format(row.after) },
+  { title: '之前', key: 'before', ellipsis: { tooltip: true } },
+  { title: '现在', key: 'after', ellipsis: { tooltip: true } },
 ]
+
+const rows = () => toRows(props.diff)
 </script>
 
 <template>
   <n-data-table
     v-if="diff.length"
     :columns="columns"
-    :data="diff"
+    :data="rows()"
     :bordered="false"
     :single-line="false"
     :pagination="false"
     size="small"
   />
-  <div v-else class="muted small">没有字段差异</div>
+  <div v-else class="muted small">没有变化</div>
 </template>

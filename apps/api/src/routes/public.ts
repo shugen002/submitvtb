@@ -132,6 +132,22 @@ routes.get('/groups', async (c) => {
   return c.json({ items })
 })
 
+/** Used by the editor to derive a non-colliding identifier. */
+routes.get('/lookup', async (c) => {
+  const raw = c.req.query('file') ?? ''
+  const normalized = normalizeFilename(raw)
+  if (!normalized.ok) {
+    return c.json({ file: raw, exists: false, valid: false, error: normalized.error })
+  }
+
+  const dataset = await loadDataset(c.env)
+  return c.json({
+    file: normalized.file,
+    exists: Object.prototype.hasOwnProperty.call(dataset.files, normalized.file),
+    valid: true,
+  })
+})
+
 routes.get('/vtbs/:file', async (c) => {
   const raw = c.req.param('file')
   const normalized = normalizeFilename(raw)

@@ -49,7 +49,7 @@ const columns: DataTableColumns<AuditRow> = [
     title: '详情',
     key: 'detail',
     ellipsis: { tooltip: true },
-    render: (row) => (row.detail ? JSON.stringify(row.detail) : '—'),
+    render: (row) => describeAudit(row),
   },
 ]
 
@@ -57,6 +57,29 @@ function actionLabel(action: string): string {
   if (action === 'approve') return '通过'
   if (action === 'reject') return '驳回'
   return action
+}
+
+interface AuditDetail {
+  applied?: string[]
+  skipped?: unknown[]
+  note?: string
+  login?: string
+  role?: string
+}
+
+function describeAudit(row: AuditRow): string {
+  const detail = (row.detail ?? null) as AuditDetail | null
+  if (!detail) return '—'
+
+  if (row.action === 'approve') {
+    const applied = detail.applied?.length ?? 0
+    const skipped = detail.skipped?.length ?? 0
+    return `上线 ${applied} 项${skipped ? `，跳过 ${skipped} 项` : ''}`
+  }
+  if (row.action === 'reject') return detail.note ?? '—'
+  if (row.action === 'reviewer.upsert') return `审核员 @${detail.login}（${detail.role}）`
+  if (row.action === 'reviewer.remove') return `移除 @${detail.login}`
+  return JSON.stringify(detail)
 }
 
 async function load() {
