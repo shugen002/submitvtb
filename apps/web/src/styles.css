@@ -16,16 +16,36 @@ body {
   --border: rgba(255, 170, 205, 0.16);
   --text: #f7e9f0;
   --accent: #ff8ab8;
+  color-scheme: dark;
 }
 
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-theme]) {
     --bg: #fff4f8;
     --panel: #ffffff;
     --border: rgba(255, 120, 170, 0.22);
     --text: #3a2530;
     --accent: #ff6fa5;
+    color-scheme: light;
   }
+}
+
+:root[data-theme='light'] {
+  --bg: #fff4f8;
+  --panel: #ffffff;
+  --border: rgba(255, 120, 170, 0.22);
+  --text: #3a2530;
+  --accent: #ff6fa5;
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --bg: #17111a;
+  --panel: #1e1521;
+  --border: rgba(255, 170, 205, 0.16);
+  --text: #f7e9f0;
+  --accent: #ff8ab8;
+  color-scheme: dark;
 }
 
 body {

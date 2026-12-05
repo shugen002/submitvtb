@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, h, onMounted } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import {
   darkTheme,
@@ -18,6 +18,7 @@ import {
 } from 'naive-ui'
 import { loadMeta, metaState } from './composables/meta'
 import { loadMe, logout, session } from './composables/session'
+import { isDark, setThemeMode, useTheme, type ThemeMode } from './composables/theme'
 import { useDrafts } from './stores/drafts'
 
 const route = useRoute()
@@ -25,14 +26,7 @@ const router = useRouter()
 const drafts = useDrafts()
 const draftCount = drafts.count
 const reviewer = computed(() => session.me?.reviewer ?? null)
-
-const media = window.matchMedia('(prefers-color-scheme: dark)')
-const isDark = ref(media.matches)
-const onSchemeChange = (event: MediaQueryListEvent) => {
-  isDark.value = event.matches
-}
-media.addEventListener('change', onSchemeChange)
-onBeforeUnmount(() => media.removeEventListener('change', onSchemeChange))
+const { mode } = useTheme()
 
 const darkOverrides: GlobalThemeOverrides = {
   common: {
@@ -86,6 +80,22 @@ const lightOverrides: GlobalThemeOverrides = {
 
 const theme = computed(() => (isDark.value ? darkTheme : lightTheme))
 const themeOverrides = computed(() => (isDark.value ? darkOverrides : lightOverrides))
+
+const themeIcon = computed(() => (mode.value === 'auto' ? '🌓' : mode.value === 'light' ? '☀️' : '🌙'))
+const themeLabel = computed(() => (mode.value === 'auto' ? '跟随系统' : mode.value === 'light' ? '浅色' : '深色'))
+
+const themeOptions = computed(() => {
+  const mark = (value: ThemeMode) => (mode.value === value ? '✓ ' : '　')
+  return [
+    { label: `${mark('auto')}跟随系统`, key: 'auto' },
+    { label: `${mark('light')}浅色`, key: 'light' },
+    { label: `${mark('dark')}深色`, key: 'dark' },
+  ]
+})
+
+function onThemeSelect(key: string) {
+  setThemeMode(key as ThemeMode)
+}
 
 const activeKey = computed(() => {
   const path = route.path
@@ -161,7 +171,11 @@ onMounted(async () => {
                 @update:value="onMenuSelect"
               />
 
-              <div class="account">
+              <div class="actions">
+                <n-dropdown trigger="click" :options="themeOptions" @select="onThemeSelect">
+                  <n-button quaternary size="small" :title="`主题：${themeLabel}`">{{ themeIcon }}</n-button>
+                </n-dropdown>
+
                 <n-dropdown v-if="reviewer" trigger="click" :options="accountOptions" @select="onAccountSelect">
                   <n-button quaternary size="small">@{{ reviewer.login }}</n-button>
                 </n-dropdown>
@@ -246,9 +260,10 @@ onMounted(async () => {
   min-width: 0;
 }
 
-.account {
+.actions {
   display: flex;
   align-items: center;
+  gap: 4px;
 }
 
 .footer {
