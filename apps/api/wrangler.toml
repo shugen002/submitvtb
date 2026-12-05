@@ -10,7 +10,7 @@ routes = [
 port = 8787
 
 [vars]
-GITHUB_OWNER = "dd-center"
+GITHUB_OWNER = "RootStation"
 GITHUB_REPO = "vdb"
 GITHUB_BRANCH = "master"
 # Public JSON endpoint used to cache the dataset (gh-pages of the vdb repo).

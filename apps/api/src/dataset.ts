@@ -8,7 +8,6 @@ import {
 } from '@submit-vdb/vdb'
 import type { Env } from './env'
 import { ApiError } from './util'
-
 export interface Dataset {
   files: VdbFiles
   fetchedAt: number
@@ -60,10 +59,49 @@ export async function loadDataset(env: Env, options: { force?: boolean } = {}): 
     files[key.replace(/\.json$/i, '')] = value
   }
 
-  const merged = await applyOverlay(env, files)
+  const published = await applyOverlay(env, files)
+  const merged = await applyApprovedChanges(env, published)
   const dataset: Dataset = { files: merged, fetchedAt: Date.now() }
   await env.CACHE.put(DATASET_KEY, JSON.stringify(dataset), { expirationTtl: DATASET_TTL })
   return dataset
+}
+
+/**
+ * The write target is a fork that does not publish its own JSON yet, so the
+ * published snapshot lags behind what reviewers approved. Every applied change
+ * is stored in D1; replaying them on top keeps the site consistent with the
+ * fork's master without re-reading thousands of files from GitHub.
+ *
+ * Later rows win, so a file edited several times ends up with the last
+ * approved content. When the fork eventually publishes (or is merged upstream),
+ * the replay becomes a no-op because the contents match.
+ */
+async function applyApprovedChanges(env: Env, files: VdbFiles): Promise<VdbFiles> {
+  let rows: { file: string; action: 'put' | 'delete'; content: string | null }[]
+  try {
+    const result = await env.DB.prepare(
+      "SELECT file, action, content FROM changes WHERE result = 'applied' ORDER BY id",
+    ).all<{ file: string; action: 'put' | 'delete'; content: string | null }>()
+    rows = result.results
+  } catch {
+    return files
+  }
+
+  if (!rows.length) return files
+
+  const merged: VdbFiles = { ...files }
+  for (const row of rows) {
+    if (row.action === 'delete') {
+      delete merged[row.file]
+      continue
+    }
+    try {
+      merged[row.file] = JSON.parse(row.content ?? 'null') as VtbFile
+    } catch {
+      // skip malformed rows rather than breaking the whole dataset
+    }
+  }
+  return merged
 }
 
 async function applyOverlay(env: Env, files: VdbFiles): Promise<VdbFiles> {

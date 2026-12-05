@@ -4,8 +4,7 @@ import { loadDataset } from '../src/dataset'
 import { formatCode, normalizeCode, sha256Hex } from '../src/util'
 import type { Env } from '../src/env'
 
-function memoryKv(): KVNamespace {
-  const map = new Map<string, string>()
+function memoryKv(): KVNamespace {  const map = new Map<string, string>()
   return {
     get: async (key: string, type?: string) => {
       const value = map.get(key)
@@ -60,6 +59,41 @@ describe('codes', () => {
 })
 
 describe('loadDataset', () => {
+  it('replays applied changes from D1 on top of the published snapshot', async () => {
+    const env = makeEnv()
+    env.DB = {
+      prepare: () => ({
+        all: async () => ({
+          results: [
+            { file: '覆盖', action: 'put', content: JSON.stringify({ name: { cn: '第一版' } }) },
+            { file: '覆盖', action: 'put', content: JSON.stringify({ name: { cn: '第二版' } }) },
+            { file: '删除', action: 'delete', content: null },
+          ],
+        }),
+      }),
+    } as unknown as D1Database
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              '覆盖.json': { name: { cn: '旧' } },
+              '删除.json': { name: { cn: '删除' } },
+              '保留.json': { name: { cn: '保留' } },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+      ),
+    )
+
+    const dataset = await loadDataset(env)
+    expect(dataset.files['覆盖']).toEqual({ name: { cn: '第二版' } })
+    expect(dataset.files['删除']).toBeUndefined()
+    expect(dataset.files['保留']).toEqual({ name: { cn: '保留' } })
+  })
+
   it('replays the mock overlay on top of a refreshed snapshot', async () => {
     const env = makeEnv({ MOCK_GITHUB: '1' })
     await env.CACHE.put(

@@ -5,7 +5,8 @@ VTuber 数据库（[dd-center/vdb](https://github.com/dd-center/vdb)）的提交
 
 线上实例：<https://submitvtb.r18g.fun>
 
-数据仍然以 git 仓库为唯一数据源：审核通过后由 Worker 以服务端身份提交到 `dd-center/vdb`，
+数据仍然以 git 仓库为唯一数据源：审核通过后由 Worker 以服务端身份提交到
+`RootStation/vdb`（`dd-center/vdb` 的 fork，先在这里验证，不直接动 upstream），
 仓库现有的 Actions 会照常跑 `npm test` + `generator.mjs` 并发布 `vdb.vtbs.moe/json/*.json`。
 GitHub 只剩下三件事：存数据、部署、给审核员做身份认证。
 
@@ -55,7 +56,12 @@ Cloudflare Worker (Hono)
 
 审核员权限不在本站维护：登录时用本人的 OAuth token 问一次 GitHub
 （`organization.viewerIsAMember` + `repository.viewerPermission`），
-`dd-center` 成员或 `vdb` 仓库协作者即可审核，仓库 admin/maintain 视为管理员。
+`dd-center` 成员或写入仓库的协作者即可审核，仓库 admin/maintain 视为管理员。
+
+因为写入目标是 fork、它还没有自己的 `gh-pages`，站点读的仍是 upstream 的
+`vdb.vtbs.moe/json/fs.json`。为了让批准过的改动不会在快照过期后「消失」，
+加载快照后会把 D1 里所有 `applied` 的变更按顺序回放上去（同一文件后者覆盖前者）。
+等 fork 自己发布 JSON、或者改动合回 upstream，这层回放就变成幂等的空操作。
 
 ## 目录
 
@@ -112,7 +118,7 @@ pnpm build       # 前端生产构建
 
 | 名称 | 位置 | 说明 |
 |---|---|---|
-| `GITHUB_OWNER` / `GITHUB_REPO` / `GITHUB_BRANCH` | `wrangler.toml` | 目标仓库，默认 `dd-center/vdb@master` |
+| `GITHUB_OWNER` / `GITHUB_REPO` / `GITHUB_BRANCH` | `wrangler.toml` | 写入目标，默认 `RootStation/vdb@master` |
 | `VDB_JSON_URL` | `wrangler.toml` | 数据集快照来源，默认 `https://vdb.vtbs.moe/json` |
 | `PUBLIC_ORIGIN` | `wrangler.toml` | 前端地址，用于 CORS 和 OAuth 回跳 |
 | `TURNSTILE_SITE_KEY` | `wrangler.toml` | 公开的 Turnstile site key |

@@ -103,12 +103,32 @@ GitHub 已经维护好的东西再抄一遍，还得处理「谁加人、谁删�
 ### 9. 没有 token 时的 mock 模式
 
 `wrangler dev` 默认没有 secret。如果每次读文件都打 GitHub 会全部 401，
-审核链路完全没法调试。所以当 `GITHUB_TOKEN` 为空时：
+审核链路完全没法调试。所以 `MOCK_GITHUB=1` 时（只在 `.dev.vars` 里设）：
 
 - `file()` 从 KV 快照里读，sha 用 FNV-1a 算一个稳定假值；
 - `commitFiles()` 直接把改动写回 KV 快照，返回 `mock…` 的 commit id。
 
-生产环境一定有 token，所以 mock 永远不会跑到线上。
+它是显式开关而不是「没 token 就自动开」，这样线上漏配 token 时会直接报 502，
+而不是假装批准成功。
+
+### 10. 写入目标是 fork，站点用 D1 回放保持同步
+
+`dd-center/vdb` 是真实在用的仓库，直接往里提交风险太高。所以 Worker 写的是
+`RootStation/vdb`（fork），验证没问题之后再合并回 upstream。
+
+但 fork 没有自己的 `gh-pages`（Actions 默认不在 fork 上跑），也就没有自己的
+`fs.json`。站点如果只读 upstream 快照，会出现「刚批准的内容 2 分钟后消失」——
+KV 快照过期后重新拉的是 upstream。
+
+解决办法：把 D1 里所有 `result = 'applied'` 的变更当成持久 overlay，
+每次刷新快照后按 `id` 顺序回放上去（同一文件后者覆盖前者）。
+
+- 站点看到的 = upstream 已发布数据 + 本站已批准的改动；
+- 不需要为 1 万个文件逐个调 GitHub API；
+- 等 fork 开始发布自己的 JSON、或改动合回 upstream，回放内容与快照一致，退化成空操作。
+
+代价：如果 upstream 独立修改了某个我们已批准的文件，overlay 会盖住 upstream 的新版本，
+直到有人重新审核那个文件。对 staging 环境来说这是预期行为。
 
 ## 失败模式
 

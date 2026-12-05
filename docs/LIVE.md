@@ -8,7 +8,9 @@
 | D1 | `submit-vdb` / `b623bad4-eacf-48f2-b00d-af930a932eca`（EEUR） |
 | KV | `CACHE` / `e3c8c619dd6e453c910c8f1471fac96e` |
 | Turnstile | widget `submit-vdb`，sitekey `0x4AAAAAAGhdpxE3WNcMPjF1`，已绑 `submitvtb.r18g.fun` |
-| 授权来源 | `dd-center` 组织成员 或 `dd-center/vdb` 仓库协作者 |
+| 写入仓库 | `RootStation/vdb`（dd-center/vdb 的 fork） |
+| 数据快照 | 仍读 `https://vdb.vtbs.moe/json`（fork 还没发布自己的 JSON） |
+| 授权来源 | `dd-center` 组织成员 或 `RootStation/vdb` 仓库协作者 |
 
 已验证：`/` 与静态资源 200；`/api/health`、`/api/meta` 正常；
 Turnstile 服务端校验生效（伪造 token 返回 400 `turnstile_failed`）。
@@ -43,9 +45,17 @@ secret 上传即生效，不需要重新 deploy。
 
 <https://github.com/settings/personal-access-tokens/new>
 
-- Repository access：Only select repositories → `dd-center/vdb`
+- Repository access：Only select repositories → `RootStation/vdb`
 - Permissions → Repository permissions → **Contents: Read and write**
 - 其余留空（不需要 Issues / Pull requests / Actions / Organization）
+
+### 关于 fork 的发布
+
+`RootStation/vdb` 只有 `master`，Actions 在 fork 上默认不跑，所以它不会生成
+`json/*.json`。本站因此仍读 upstream 的快照，再把 D1 里已批准的改动回放上去。
+
+如果以后想让 fork 自己发布，注意先改 `.github/workflows/nodejs.yml` 里的
+`cname: vdb.vtbs.moe`，否则会去抢 upstream 的自定义域。
 
 ## 登录
 
