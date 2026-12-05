@@ -217,7 +217,7 @@ function localCheck(content: VtbFile): string | null {
   return null
 }
 
-async function send(changes: unknown[], action: string) {
+async function send(changes: unknown[]) {
   error.value = null
   issues.value = []
   submitting.value = true
@@ -232,7 +232,6 @@ async function send(changes: unknown[], action: string) {
       }),
     })
     message.success(`已提交，编号 ${submitted.value.caseNo}`)
-    await router.replace('/')
   } catch (caught) {
     if (caught instanceof ApiError) {
       error.value = caught.message
@@ -261,7 +260,7 @@ async function submit() {
     return
   }
 
-  await send([{ file: normalized.file, action: 'put', content, baseBlobSha: sha.value }], 'put')
+  await send([{ file: normalized.file, action: 'put', content, baseBlobSha: sha.value }])
 }
 
 function removeEntry() {
@@ -272,7 +271,7 @@ function removeEntry() {
     positiveText: '提交移除',
     negativeText: '取消',
     onPositiveClick: async () => {
-      await send([{ file: props.file, action: 'delete', baseBlobSha: sha.value }], 'delete')
+      await send([{ file: props.file, action: 'delete', baseBlobSha: sha.value }])
     },
   })
 }
